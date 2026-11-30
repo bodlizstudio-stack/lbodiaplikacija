@@ -9,12 +9,12 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <AppProvider>
-        <StatusBar style="light" backgroundColor="#0B1220" />
+        <StatusBar style="light" backgroundColor="#0A0B0D" />
         <PinLockAndOnboardingGate>
           <Stack
             screenOptions={{
               headerShown: false,
-              contentStyle: { backgroundColor: '#0B1220' },
+              contentStyle: { backgroundColor: '#0A0B0D' },
               animation: 'fade',
               animationDuration: 200,
             }}

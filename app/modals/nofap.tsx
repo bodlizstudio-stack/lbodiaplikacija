@@ -436,10 +436,10 @@ export default function DisciplinePurityScreen() {
 
       {/* Full-Screen Support Modal: "Potrebujem moč / I Need Strength" */}
       {supportVisible && (
-        <div className="fixed inset-0 z-50 bg-[#0B1220] text-[#F4F0E8] overflow-y-auto p-5 flex flex-col justify-between">
+        <div className="fixed inset-0 z-50 bg-[#0A0B0D] text-[#E3E2E5] overflow-y-auto p-5 flex flex-col justify-between">
           <div className="max-w-md mx-auto w-full space-y-4">
             <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[#C7A76C]">
+              <div className="flex items-center gap-2 text-[#F97316]">
                 <CrossIcon size={16} />
                 <span className="text-xs uppercase tracking-widest font-semibold">
                   {lang === 'sl' ? 'Podpora v skušnjavi' : 'Support In Temptation'}
@@ -450,19 +450,19 @@ export default function DisciplinePurityScreen() {
                   setGroundingRunning(false);
                   setSupportVisible(false);
                 }}
-                className="p-1.5 rounded-lg bg-[#131D2C] text-[#A7B0BD]"
+                className="p-1.5 rounded-lg bg-[#1F2022] text-[#9CA3AF] border border-white/10"
               >
                 <span className="material-symbols-outlined text-lg">close</span>
               </button>
             </div>
 
-            <div className="p-5 rounded-2xl bg-[#131D2C] border border-[#C7A76C]/30 space-y-3">
-              <h2 className="font-sacred text-3xl font-semibold leading-tight">
+            <div className="p-5 rounded-xl bg-[#1F2022] border border-[#F97316]/35 thermal-top-edge space-y-3">
+              <h2 className="font-sacred text-2xl sm:text-3xl font-bold leading-tight text-[#E3E2E5]">
                 {lang === 'sl'
                   ? 'Skušnjava ni tvoja identiteta. Danes se lahko odločiš drugače.'
                   : 'Temptation is not your identity. Today you can choose differently.'}
               </h2>
-              <p className="text-xs text-[#A7B0BD] leading-relaxed">
+              <p className="text-xs text-[#9CA3AF] leading-relaxed">
                 {lang === 'sl'
                   ? '1 Korinčanom 10,13 — Bog je zvest in ti s preizkušnjo vedno pokaže tudi izhod.'
                   : '1 Corinthians 10:13 — God is faithful and always provides a way of escape.'}
@@ -470,14 +470,14 @@ export default function DisciplinePurityScreen() {
             </div>
 
             {/* 60-Second Grounding Exercise */}
-            <div className="p-4 rounded-2xl bg-[#131D2C] border border-white/10 text-center space-y-2">
-              <span className="text-[11px] uppercase tracking-wider text-[#C7A76C] font-semibold block">
+            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 text-center space-y-2">
+              <span className="text-[11px] uppercase tracking-wider text-[#F97316] font-semibold block">
                 {lang === 'sl' ? 'Umiritev dihanja (60 sekund)' : '60-Second Grounding'}
               </span>
-              <p className="text-4xl font-bold text-[#F4F0E8]">
+              <p className="font-sacred text-4xl font-bold text-[#E3E2E5]">
                 00:{String(groundingSec).padStart(2, '0')}
               </p>
-              <p className="text-xs text-[#A7B0BD]">
+              <p className="text-xs text-[#9CA3AF]">
                 {lang === 'sl'
                   ? 'Počasi vdihni 4 sekunde, zadrži 4 sekunde, izdihni 6 sekund.'
                   : 'Inhale calmly 4s, hold 4s, exhale slowly 6s.'}
@@ -487,33 +487,33 @@ export default function DisciplinePurityScreen() {
                   if (groundingSec === 0) setGroundingSec(60);
                   setGroundingRunning(!groundingRunning);
                 }}
-                className="px-4 py-1.5 rounded-lg bg-[#1B293A] text-xs text-[#C7A76C]"
+                className="px-4 py-1.5 rounded-lg bg-[#292A2C] border border-white/10 text-xs font-semibold text-[#F97316]"
               >
                 {groundingRunning ? (lang === 'sl' ? 'Pavza' : 'Pause') : (lang === 'sl' ? 'Zaženi vajo' : 'Start Exercise')}
               </button>
             </div>
 
             {/* Brief Prayer */}
-            <div className="p-4 rounded-2xl bg-[#131D2C] border border-white/10 space-y-1.5">
-              <span className="text-[11px] uppercase tracking-wider text-[#7F8D71] font-semibold block">
+            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 space-y-1.5">
+              <span className="text-[11px] uppercase tracking-wider text-[#FFB347] font-semibold block">
                 {lang === 'sl' ? 'Kratka molitev' : 'Brief Prayer'}
               </span>
-              <p className="font-sacred italic text-base leading-snug">
+              <p className="font-sacred italic text-base leading-snug text-[#E3E2E5]">
                 &ldquo;Gospod Jezus, v tem trenutku sem šibak, a Ti si moja moč. Umiri moje misli, očisti moje srce in mi podari pogum, da zaprem ta zaslon in stopim na svetlobo. Amen.&rdquo;
               </p>
             </div>
 
             {/* Personal Reason */}
-            <div className="p-4 rounded-2xl bg-[#131D2C] border border-white/10 space-y-1">
-              <span className="text-[11px] uppercase tracking-wider text-[#C7A76C] font-semibold block">
+            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 space-y-1">
+              <span className="text-[11px] uppercase tracking-wider text-[#F97316] font-semibold block">
                 {lang === 'sl' ? 'Tvoj osebni razlog' : 'Your Personal Reason'}
               </span>
-              <p className="text-sm">{privacy.personalReason}</p>
+              <p className="text-sm text-[#E3E2E5]">{privacy.personalReason}</p>
             </div>
 
             {/* Practical Immediate Actions */}
-            <div className="p-4 rounded-2xl bg-[#131D2C] border border-white/10 space-y-1.5 text-xs text-[#A7B0BD]">
-              <p className="text-[#F4F0E8] font-semibold">
+            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 space-y-1.5 text-xs text-[#9CA3AF]">
+              <p className="text-[#E3E2E5] font-semibold">
                 {lang === 'sl' ? 'Konkretni naslednji koraki:' : 'Practical steps right now:'}
               </p>
               <p>• {lang === 'sl' ? 'Odloži telefon v drug prostor za 15 minut.' : 'Place your phone in another room for 15 minutes.'}</p>

@@ -924,7 +924,7 @@ export default function ProgressScreen() {
           <div className="flex gap-3 mb-4">
             <button
               onClick={() => setZoomScale((s) => (s >= 2 ? 1 : s + 0.5))}
-              className="px-3 py-1.5 rounded-lg bg-[#131D2C] text-white text-xs"
+              className="px-3 py-1.5 rounded-lg bg-[#1F2022] border border-white/10 text-white text-xs"
             >
               Povečava {zoomScale}x
             </button>

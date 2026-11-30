@@ -46,33 +46,33 @@ const TAILWIND_CONFIG_OBJECT = {
   theme: {
     extend: {
       colors: {
-        'primary-fixed': '#E9D9B8',
-        'on-secondary-fixed': '#1A2416',
-        'primary-fixed-dim': '#C7A76C',
-        'inverse-primary': '#8B6D38',
-        'on-primary-fixed-variant': '#523F1A',
-        'on-tertiary': '#2E3035',
-        'on-secondary': '#FFFFFF',
+        'primary-fixed': '#ffdbca',
+        'on-secondary-fixed': '#2b160a',
+        'primary-fixed-dim': '#ffb690',
+        'inverse-primary': '#9d4300',
+        'on-primary-fixed-variant': '#783200',
+        'on-tertiary': '#2e3035',
+        'on-secondary': '#ffffff',
         'on-surface-variant': 'var(--text-muted)',
         primary: 'var(--accent-gold)',
         tertiary: 'var(--text-muted)',
         'surface-variant': 'var(--border-subtle)',
         'surface-container-lowest': 'var(--bg-lowest)',
-        'secondary-fixed-dim': '#7F8D71',
-        'on-secondary-container': '#F4F0E8',
+        'secondary-fixed-dim': '#F97316',
+        'on-secondary-container': '#ffdbca',
         'tertiary-fixed': '#e2e2e9',
         secondary: 'var(--accent-olive)',
         background: 'var(--bg-canvas)',
-        'on-primary-fixed': '#1D1405',
+        'on-primary-fixed': '#1a0a00',
         'surface-tint': 'var(--accent-gold)',
         'surface-dim': 'var(--bg-canvas)',
-        'secondary-container': 'var(--accent-olive)',
-        'on-primary': '#0B1220',
+        'secondary-container': '#292A2C',
+        'on-primary': '#FFFFFF',
         'on-tertiary-container': '#303237',
         'on-error': '#FFFFFF',
-        'inverse-on-surface': '#131D2C',
+        'inverse-on-surface': '#17191D',
         'on-tertiary-fixed-variant': '#45474c',
-        'primary-container': 'var(--accent-gold)',
+        'primary-container': '#F97316',
         'surface-container-high': 'var(--bg-elevated)',
         'surface-container-highest': 'var(--bg-elevated)',
         'outline-variant': 'var(--border-subtle)',
@@ -80,24 +80,24 @@ const TAILWIND_CONFIG_OBJECT = {
         'tertiary-fixed-dim': '#c5c6cd',
         surface: 'var(--bg-surface)',
         'on-surface': 'var(--text-main)',
-        'secondary-fixed': '#DFE4DA',
+        'secondary-fixed': '#ffdbca',
         'on-background': 'var(--text-main)',
-        'on-secondary-fixed-variant': '#3D4833',
+        'on-secondary-fixed-variant': '#783200',
         'on-error-container': '#FFDAD6',
-        'tertiary-container': '#7A8596',
-        error: '#F87171',
+        'tertiary-container': '#292A2C',
+        error: '#EF4444',
         outline: 'var(--border-gold)',
         'inverse-surface': 'var(--text-main)',
         'surface-container': 'var(--bg-surface)',
         'surface-bright': 'var(--bg-elevated)',
         'error-container': '#7F1D1D',
         'surface-container-low': 'var(--bg-surface-soft)',
-        'on-primary-container': '#0B1220',
+        'on-primary-container': '#FFFFFF',
       },
       borderRadius: {
         DEFAULT: '0.5rem',
         lg: '0.75rem',
-        xl: '1rem',
+        xl: '0.875rem',
         full: '9999px',
       },
       spacing: {
@@ -114,21 +114,21 @@ const TAILWIND_CONFIG_OBJECT = {
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],
-        serif: ['Cormorant Garamond', 'Georgia', 'serif'],
+        serif: ['Space Grotesk', 'system-ui', 'sans-serif'],
         mono: ['Inter', 'ui-monospace', 'monospace'],
-        'headline-lg': ['Cormorant Garamond', 'Georgia', 'serif'],
-        'headline-sm': ['Inter', 'sans-serif'],
-        'metric-xl': ['Inter', 'sans-serif'],
-        'headline-lg-mobile': ['Cormorant Garamond', 'Georgia', 'serif'],
+        'headline-lg': ['Space Grotesk', 'sans-serif'],
+        'headline-sm': ['Space Grotesk', 'sans-serif'],
+        'metric-xl': ['Space Grotesk', 'sans-serif'],
+        'headline-lg-mobile': ['Space Grotesk', 'sans-serif'],
         'body-sm': ['Inter', 'sans-serif'],
-        'display-hero-mobile': ['Cormorant Garamond', 'Georgia', 'serif'],
-        'label-sm': ['Inter', 'sans-serif'],
-        'metric-xl-mobile': ['Inter', 'sans-serif'],
+        'display-hero-mobile': ['Space Grotesk', 'sans-serif'],
+        'label-sm': ['Space Grotesk', 'sans-serif'],
+        'metric-xl-mobile': ['Space Grotesk', 'sans-serif'],
         'body-lg': ['Inter', 'sans-serif'],
-        'label-lg': ['Inter', 'sans-serif'],
-        'headline-md': ['Cormorant Garamond', 'Georgia', 'serif'],
-        'display-hero': ['Cormorant Garamond', 'Georgia', 'serif'],
-        'label-md': ['Inter', 'sans-serif'],
+        'label-lg': ['Space Grotesk', 'sans-serif'],
+        'headline-md': ['Space Grotesk', 'sans-serif'],
+        'display-hero': ['Space Grotesk', 'sans-serif'],
+        'label-md': ['Space Grotesk', 'sans-serif'],
         'body-md': ['Inter', 'sans-serif'],
       },
       fontSize: {
@@ -198,49 +198,49 @@ export function useEnsureLBODITheme(resolvedTheme: 'dark' | 'light') {
       link1.id = 'lbodi-google-fonts';
       link1.rel = 'stylesheet';
       link1.href =
-        'https://fonts.googleapis.com/css2?family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=Inter:wght@300;400;500;600;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap';
+        'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap';
       document.head.appendChild(link1);
     }
 
-    const styleId = 'lbodi-design-system-css';
+    const styleId = 'lbodi-perfhq-design-css';
     if (!document.getElementById(styleId)) {
       const style = document.createElement('style');
       style.id = styleId;
       style.textContent = `
         :root, body.lbodi-dark {
-          --bg-canvas: #0B1220;
-          --bg-surface: #131D2C;
-          --bg-surface-soft: #101927;
-          --bg-elevated: #1B293A;
-          --bg-lowest: #080E19;
-          --text-main: #F4F0E8;
-          --text-muted: #A7B0BD;
-          --accent-gold: #C7A76C;
-          --accent-olive: #7F8D71;
-          --border-subtle: rgba(244, 240, 232, 0.09);
-          --border-gold: rgba(199, 167, 108, 0.34);
-          --card-shadow: 0 10px 30px -12px rgba(2, 6, 14, 0.72);
-          --header-bg: rgba(11, 18, 32, 0.90);
-          --sunlight-grad: radial-gradient(circle at 85% -10%, rgba(199, 167, 108, 0.14), transparent 55%);
+          --bg-canvas: #0A0B0D;
+          --bg-surface: #1F2022;
+          --bg-surface-soft: #17191D;
+          --bg-elevated: #292A2C;
+          --bg-lowest: #0D0E10;
+          --text-main: #E3E2E5;
+          --text-muted: #9CA3AF;
+          --accent-gold: #F97316;
+          --accent-olive: #FFB347;
+          --border-subtle: rgba(255, 255, 255, 0.09);
+          --border-gold: rgba(249, 115, 22, 0.45);
+          --card-shadow: 0 8px 18px -2px rgba(0, 0, 0, 0.85);
+          --header-bg: rgba(18, 19, 21, 0.94);
+          --mesh-dot: rgba(255, 255, 255, 0.032);
         }
         body.lbodi-light {
-          --bg-canvas: #F7F4ED;
+          --bg-canvas: #F4F4F5;
           --bg-surface: #FFFFFF;
-          --bg-surface-soft: #FAF7F1;
-          --bg-elevated: #F0EBE0;
-          --bg-lowest: #EDE7DB;
-          --text-main: #172033;
-          --text-muted: #526071;
-          --accent-gold: #9E7B3A;
-          --accent-olive: #566848;
-          --border-subtle: rgba(23, 32, 51, 0.11);
-          --border-gold: rgba(158, 123, 58, 0.35);
-          --card-shadow: 0 8px 24px -10px rgba(23, 32, 51, 0.10);
-          --header-bg: rgba(247, 244, 237, 0.92);
-          --sunlight-grad: radial-gradient(circle at 85% -10%, rgba(158, 123, 58, 0.10), transparent 55%);
+          --bg-surface-soft: #FAFAFA;
+          --bg-elevated: #EAECEF;
+          --bg-lowest: #F1F2F4;
+          --text-main: #111317;
+          --text-muted: #525866;
+          --accent-gold: #EA580C;
+          --accent-olive: #D97706;
+          --border-subtle: rgba(17, 19, 23, 0.10);
+          --border-gold: rgba(234, 88, 12, 0.35);
+          --card-shadow: 0 8px 20px -10px rgba(17, 19, 23, 0.12);
+          --header-bg: rgba(244, 244, 245, 0.94);
+          --mesh-dot: rgba(17, 19, 23, 0.04);
         }
         body.lbodi-light .text-white {
-          color: #172033 !important;
+          color: #111317 !important;
         }
         body.lbodi-light button.bg-gradient-to-r,
         body.lbodi-light button.bg-primary-container,
@@ -261,38 +261,43 @@ export function useEnsureLBODITheme(resolvedTheme: 'dark' | 'light') {
           user-select: none;
         }
         .font-sacred {
-          font-family: 'Cormorant Garamond', Georgia, serif;
+          font-family: 'Space Grotesk', system-ui, sans-serif;
+          letter-spacing: -0.02em;
         }
         .carbon-mesh {
           background-color: var(--bg-canvas);
-          background-image: var(--sunlight-grad);
+          background-image:
+            radial-gradient(circle at 80% 0%, rgba(249, 115, 22, 0.07), transparent 48%),
+            radial-gradient(var(--mesh-dot) 1px, transparent 1px);
+          background-size: 100% 100%, 16px 16px;
         }
         .machined-border {
           border: 1px solid var(--border-subtle);
-          box-shadow: var(--card-shadow);
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), var(--card-shadow);
         }
         .hud-reticle {
           position: relative;
         }
         .thermal-glow {
-          box-shadow: 0 12px 32px -12px rgba(199, 167, 108, 0.18), var(--card-shadow);
+          box-shadow: 0 0 22px rgba(249, 115, 22, 0.16), var(--card-shadow);
         }
         .thermal-glow-sm {
-          box-shadow: 0 4px 14px -4px rgba(199, 167, 108, 0.25);
+          box-shadow: 0 0 12px rgba(249, 115, 22, 0.28);
         }
         .thermal-top-edge {
-          border-top: 2px solid var(--accent-gold);
+          border-top: 2px solid #F97316;
         }
         .lbodi-card {
           background-color: var(--bg-surface);
           border: 1px solid var(--border-subtle);
-          border-radius: 1rem;
-          box-shadow: var(--card-shadow);
+          border-radius: 0.875rem;
+          box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), var(--card-shadow);
         }
         .lbodi-gold-btn {
-          background: linear-gradient(135deg, #C7A76C 0%, #9E7B3A 100%);
-          color: #0B1220 !important;
-          font-weight: 600;
+          background: linear-gradient(135deg, #F97316 0%, #EA580C 100%);
+          color: #FFFFFF !important;
+          font-weight: 700;
+          box-shadow: 0 4px 16px rgba(249, 115, 22, 0.28);
         }
         body.lbodi-light .lbodi-gold-btn {
           color: #FFFFFF !important;
@@ -568,10 +573,11 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
 
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <span className="font-sacred text-xl font-semibold text-[var(--text-main)] tracking-tight leading-none">
+                    <span className="font-sacred text-xl font-bold text-[var(--text-main)] tracking-tight leading-none">
                       LBODI
                     </span>
-                    <CrossIcon size={13} className="text-[var(--accent-gold)] flex-shrink-0" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-[#F97316] animate-pulse" />
+                    <CrossIcon size={12} className="text-[var(--accent-gold)] flex-shrink-0" />
                   </div>
                   <p className="text-[11px] text-[var(--text-muted)] capitalize truncate mt-0.5">
                     {formattedDate}
@@ -583,7 +589,7 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 <button
                   onClick={() => router.push('/modals/search' as any)}
-                  className="w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
+                  className="w-9 h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
                   aria-label={lang === 'sl' ? 'Iskanje' : 'Search'}
                   title={lang === 'sl' ? 'Išči zapiske' : 'Search'}
                 >
@@ -592,13 +598,13 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
 
                 <button
                   onClick={() => router.push('/modals/notifications' as any)}
-                  className="relative w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
+                  className="relative w-9 h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
                   aria-label={lang === 'sl' ? 'Obvestila' : 'Notifications'}
                   title={lang === 'sl' ? 'Center za obvestila' : 'Notifications Center'}
                 >
                   <span className="material-symbols-outlined text-lg">notifications</span>
                   {unreadNotifs > 0 && (
-                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[var(--accent-gold)] text-[#0B1220] text-[10px] font-bold flex items-center justify-center">
+                    <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#F97316] text-white text-[10px] font-bold flex items-center justify-center">
                       {unreadNotifs}
                     </span>
                   )}
@@ -610,7 +616,7 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
                       themeMode: resolvedTheme === 'dark' ? 'light' : 'dark',
                     })
                   }
-                  className="w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
+                  className="w-9 h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
                   aria-label="Theme"
                   title={resolvedTheme === 'dark' ? 'Svetli način / Light Mode' : 'Temni način / Dark Mode'}
                 >
@@ -621,7 +627,7 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
 
                 <button
                   onClick={() => router.push('/modals/settings' as any)}
-                  className="w-9 h-9 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
+                  className="w-9 h-9 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--accent-gold)] transition-colors"
                   aria-label={lang === 'sl' ? 'Nastavitve' : 'Settings'}
                   title={lang === 'sl' ? 'Nastavitve' : 'Settings'}
                 >
@@ -641,7 +647,7 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
             <button
               onClick={() => router.push('/modals/ai-assistant' as any)}
               className="fixed bottom-20 md:bottom-6 right-4 md:right-7 z-40 px-3.5 py-2.5 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-gold)] shadow-xl flex items-center gap-2 text-xs font-semibold text-[var(--text-main)] hover:scale-[1.03] active:scale-95 transition-all"
-              style={{ boxShadow: '0 8px 26px rgba(0, 0, 0, 0.35)' }}
+              style={{ boxShadow: '0 8px 26px rgba(0, 0, 0, 0.45)' }}
               aria-label="Odpri LBODI AI"
             >
               <span
@@ -657,8 +663,7 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
           {/* Mobile 5-Tab Bottom Navigation Bar */}
           {!hideBottomNav && (
             <nav
-              className="md:hidden fixed bottom-0 left-0 right-0 z-50 backdrop-blur-md border-t border-[var(--border-subtle)] px-2 pt-1.5 pb-2.5 flex justify-around items-center max-w-md mx-auto"
-              style={{ backgroundColor: 'var(--header-bg)' }}
+              className="md:hidden fixed bottom-0 left-0 right-0 z-50 backdrop-blur-md border-t border-[var(--border-subtle)] px-2 pt-1.5 pb-2.5 flex justify-around items-center max-w-md mx-auto bg-[var(--bg-surface-soft)]"
             >
               {navItems.map((item) => (
                 <button
@@ -685,7 +690,11 @@ export const LBODIShell: React.FC<LBODIShellProps> = ({
                   >
                     {item.icon}
                   </span>
-                  <span className="text-[11px] font-medium mt-0.5 leading-none">
+                  <span
+                    className={`text-[11px] font-medium mt-0.5 leading-none ${
+                      item.isActive && resolvedTheme === 'dark' ? 'text-[#ffb690]' : ''
+                    }`}
+                  >
                     {item.label}
                   </span>
                 </button>

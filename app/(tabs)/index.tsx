@@ -45,7 +45,7 @@ export default function HomeDashboardScreen() {
   // Live ticker only updates when viewing screen; streak itself derives from persisted startTimestamp
   const [nowMs, setNowMs] = useState(Date.now());
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 60000);
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
 
@@ -332,62 +332,92 @@ export default function HomeDashboardScreen() {
 
       case 'dailyProgress':
         return (
-          <section key="dailyProgress" className="lbodi-card p-4 space-y-3">
-            <div className="flex items-center justify-between">
+          <section key="dailyProgress" className="lbodi-card p-4 sm:p-5 space-y-3.5 thermal-glow">
+            <div className="flex items-center justify-between gap-2">
               <div>
-                <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
-                  {lang === 'sl' ? 'Današnji ritem' : 'Today’s Progress'}
+                <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--accent-gold)] font-semibold block">
+                  {lang === 'sl' ? 'Dnevna izvedba' : 'Daily Execution'}
                 </span>
-                <h3 className="text-base font-semibold text-[var(--text-main)]">
-                  {lang === 'sl' ? 'Navade in odgovornost' : 'Habits & Stewardship'}
+                <h3 className="font-sacred text-lg font-bold text-[var(--text-main)]">
+                  {lang === 'sl' ? 'Navade in disciplina' : 'Discipline Metric'}
                 </h3>
               </div>
               <button
                 onClick={() => router.replace('/(tabs)/habits' as any)}
-                className="text-xs font-medium text-[var(--accent-gold)] hover:underline"
+                className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-gold)] text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-gold)] hover:bg-[#F97316]/15 transition-colors"
               >
                 {lang === 'sl' ? 'Vse navade →' : 'All Habits →'}
               </button>
             </div>
 
-            <div className="flex items-center gap-4 p-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
-              <div className="relative w-20 h-20 flex items-center justify-center flex-shrink-0">
+            <div className="flex items-center gap-4">
+              {/* Glowing Orange Circular Metric Ring */}
+              <div className="relative w-28 h-28 flex items-center justify-center flex-shrink-0">
                 <svg className="w-full h-full -rotate-90" viewBox="0 0 88 88">
+                  <defs>
+                    <filter id="perfGlow" x="-25%" y="-25%" width="150%" height="150%">
+                      <feDropShadow dx="0" dy="0" stdDeviation="2.5" floodColor="#F97316" floodOpacity="0.65" />
+                    </filter>
+                  </defs>
                   <circle
                     cx="44"
                     cy="44"
                     r="38"
                     fill="transparent"
                     stroke="var(--border-subtle)"
-                    strokeWidth="7"
+                    strokeWidth="7.5"
                   />
                   <circle
                     cx="44"
                     cy="44"
                     r="38"
                     fill="transparent"
-                    stroke="var(--accent-gold)"
-                    strokeWidth="7"
+                    stroke="#F97316"
+                    strokeWidth="7.5"
                     strokeLinecap="round"
                     strokeDasharray={circumference}
                     strokeDashoffset={strokeDashoffset}
+                    filter="url(#perfGlow)"
                   />
                 </svg>
-                <span className="absolute text-base font-bold text-[var(--text-main)]">
-                  {completionPct}%
-                </span>
+                <div className="absolute inset-0 flex flex-col items-center justify-center">
+                  <span className="font-sacred text-2xl font-bold text-[var(--text-main)] leading-none">
+                    {completionPct}%
+                  </span>
+                  <span className="text-[9px] uppercase tracking-[0.14em] text-[var(--text-muted)] mt-1">
+                    {lang === 'sl' ? 'DISCIPLINA' : 'DISCIPLINE'}
+                  </span>
+                </div>
               </div>
 
-              <div className="flex-1 min-w-0 space-y-1">
-                <p className="text-sm font-semibold text-[var(--text-main)]">
-                  {completedCount} / {scheduledCount}{' '}
-                  {lang === 'sl' ? 'opravljenih navad' : 'habits completed'}
-                </p>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {lang === 'sl'
-                    ? `Doslednost: ${completedDaysStreak} dni zapored • Napredek, ne popolnost.`
-                    : `Consistency: ${completedDaysStreak} consecutive days • Progress, not perfection.`}
-                </p>
+              {/* 2 Stacked Recessed Stat Cards */}
+              <div className="flex-1 min-w-0 space-y-2">
+                <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
+                  <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">
+                    {lang === 'sl' ? 'Opravljene naloge' : 'Tasks Completed'}
+                  </span>
+                  <div className="flex items-baseline gap-1 mt-0.5">
+                    <span className="font-sacred text-lg font-bold text-[var(--text-main)]">
+                      {completedCount}
+                    </span>
+                    <span className="text-xs text-[var(--text-muted)]">
+                      / {scheduledCount} {lang === 'sl' ? 'opravljeno' : 'Done'}
+                    </span>
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
+                  <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">
+                    {lang === 'sl' ? 'Tedenski ritem' : 'Total Momentum'}
+                  </span>
+                  <p className="font-sacred text-sm font-bold text-[var(--accent-gold)] mt-0.5 truncate">
+                    {lang === 'sl'
+                      ? `${completedDaysStreak} dni zapored`
+                      : `${completedDaysStreak}d streak`}
+                    <span className="text-[11px] font-normal text-[var(--text-muted)]">
+                      {' '}• {lang === 'sl' ? 'Napredek, ne popolnost' : 'Progress, not perfection'}
+                    </span>
+                  </p>
+                </div>
               </div>
             </div>
 
@@ -414,7 +444,9 @@ export default function HomeDashboardScreen() {
                 return (
                   <div
                     key={rec.id}
-                    className="rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] overflow-hidden"
+                    className={`rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] overflow-hidden ${
+                      !rec.completed ? 'border-l-2 border-l-[#F97316]' : ''
+                    }`}
                   >
                     <div
                       onClick={() => toggleHabitCompletion(todayDateStr, rec.habitId)}
@@ -422,11 +454,11 @@ export default function HomeDashboardScreen() {
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div
-                          className={`w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 transition-colors ${
+                          className={`w-6 h-6 rounded-md flex items-center justify-center flex-shrink-0 transition-colors ${
                             rec.completed
                               ? isRestDayToday
-                                ? 'bg-[var(--accent-olive)] text-white'
-                                : 'bg-[var(--accent-gold)] text-[#0B1220]'
+                                ? 'bg-[#FFB347] text-[#0A0B0D]'
+                                : 'bg-[#F97316] text-white'
                               : 'border border-[var(--border-gold)] bg-transparent'
                           }`}
                         >
@@ -458,7 +490,7 @@ export default function HomeDashboardScreen() {
                     </div>
 
                     {isGymHabit && (
-                      <div className="px-3 py-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] bg-[var(--bg-surface)]/50">
+                      <div className="px-3 py-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] bg-[var(--bg-surface-soft)]">
                         <span className="text-[var(--text-muted)]">
                           {lang === 'sl'
                             ? `Počitek ta teden: ${gymRestUsedThisWeek}/2`
@@ -468,8 +500,8 @@ export default function HomeDashboardScreen() {
                           onClick={(e) => handleGymRestClick(e, rec.habitId)}
                           className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
                             isRestDayToday
-                              ? 'bg-[var(--accent-olive)] text-white border-transparent'
-                              : 'border-[var(--border-subtle)] text-[var(--text-main)] bg-[var(--bg-elevated)]'
+                              ? 'bg-[#F97316] text-white border-transparent'
+                              : 'border-[var(--border-subtle)] text-[var(--text-main)] bg-[var(--bg-elevated)] hover:border-[var(--border-gold)]'
                           }`}
                         >
                           {isRestDayToday
@@ -524,19 +556,50 @@ export default function HomeDashboardScreen() {
           <section
             key="discipline"
             onClick={() => router.push('/modals/nofap' as any)}
-            className="lbodi-card p-4 cursor-pointer hover:border-[var(--border-gold)] transition-colors space-y-2.5"
+            className="lbodi-card p-4 sm:p-5 cursor-pointer hover:border-[var(--border-gold)] transition-colors space-y-3"
           >
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[var(--accent-gold)]">shield</span>
-                <h3 className="text-sm font-semibold text-[var(--text-main)]">
+                <div className="w-7 h-7 rounded-lg bg-[#F97316]/15 border border-[#F97316]/30 flex items-center justify-center">
+                  <span className="material-symbols-outlined text-base text-[#F97316]">shield</span>
+                </div>
+                <h3 className="font-sacred text-sm sm:text-base font-bold text-[var(--text-main)]">
                   {disciplinePrivacy.customTitle || (lang === 'sl' ? 'Disciplina in čistost' : 'Purity & Self-Control')}
                 </h3>
               </div>
-              <span className="text-xs font-bold text-[var(--accent-gold)]">
-                {nofapLive.days} {lang === 'sl' ? 'dni' : 'days'}
+              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-[#F97316]/15 border border-[#F97316]/35 text-[#F97316]">
+                {lang === 'sl' ? 'Ščit aktiven' : 'SHIELD ACTIVE'}
               </span>
             </div>
+
+            {/* 3 Recessed Stat Boxes matching Performance HQ */}
+            <div className="grid grid-cols-3 gap-2">
+              <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-center">
+                <p className="font-sacred text-2xl font-bold text-[var(--text-main)] leading-none">
+                  {nofapLive.days}
+                </p>
+                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mt-1 block">
+                  {lang === 'sl' ? 'DNI' : 'DAYS'}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-center">
+                <p className="font-sacred text-2xl font-bold text-[var(--text-main)] leading-none">
+                  {String(nofapLive.hours).padStart(2, '0')}
+                </p>
+                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mt-1 block">
+                  {lang === 'sl' ? 'UR' : 'HOURS'}
+                </span>
+              </div>
+              <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-center">
+                <p className="font-sacred text-2xl font-bold text-[#F97316] leading-none">
+                  {String(nofapLive.minutes).padStart(2, '0')}
+                </p>
+                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mt-1 block">
+                  {lang === 'sl' ? 'MIN' : 'MINS'}
+                </span>
+              </div>
+            </div>
+
             <p className="text-xs text-[var(--text-muted)]">
               {lang === 'sl'
                 ? 'Tiha zvestoba in samokontrola vsak dan. Ko pride skušnjava, se obrni na Gospoda.'
@@ -548,16 +611,17 @@ export default function HomeDashboardScreen() {
                   e.stopPropagation();
                   router.push('/modals/nofap?emergency=1' as any);
                 }}
-                className="flex-1 py-2 rounded-xl lbodi-gold-btn text-xs"
+                className="flex-1 py-2.5 px-3 rounded-xl lbodi-gold-btn text-xs flex items-center justify-center gap-1.5"
               >
-                {lang === 'sl' ? 'Potrebujem moč' : 'I Need Strength'}
+                <span className="material-symbols-outlined text-sm">bolt</span>
+                <span>{lang === 'sl' ? 'Potrebujem moč' : 'I Need Strength'}</span>
               </button>
               <button
                 onClick={(e) => {
                   e.stopPropagation();
                   router.push('/modals/nofap' as any);
                 }}
-                className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)]"
+                className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)] hover:border-[var(--border-gold)] transition-colors"
               >
                 {lang === 'sl' ? 'Odpri' : 'Open'}
               </button>
@@ -683,28 +747,37 @@ export default function HomeDashboardScreen() {
 
   return (
     <LBODIShell>
-      {/* Section A — Greeting */}
-      <section className="flex items-start justify-between gap-3 px-0.5">
-        <div>
-          <h1 className="font-sacred text-3xl sm:text-4xl font-semibold text-[var(--text-main)] tracking-tight leading-tight">
-            {greetingText}
-          </h1>
-          <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-            {greetingSubText}
-          </p>
+      {/* Section A — Metallic Performance Hero Greeting */}
+      <section className="lbodi-card thermal-top-edge bg-gradient-to-br dark:from-[#292A2C] dark:via-[#1F2022] dark:to-[#17191D] from-white via-[#FAF7F1] to-[#F1F2F4] p-4 sm:p-5 relative overflow-hidden">
+        <div className="flex items-center justify-between gap-2 mb-2.5">
+          <div className="flex items-center gap-2">
+            <span className="px-2 py-0.5 rounded bg-[var(--bg-lowest)] border border-[var(--border-gold)] text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--accent-gold)]">
+              {lang === 'sl' ? 'Vera pred strahom' : 'Walk With Christ'}
+            </span>
+            <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              LBODI
+            </span>
+          </div>
+          <button
+            onClick={() => setCustomizeVisible(true)}
+            className="px-2.5 py-1 rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--accent-gold)] flex items-center gap-1 flex-shrink-0"
+            title={lang === 'sl' ? 'Prilagodi začetni zaslon' : 'Customize Home'}
+          >
+            <span className="material-symbols-outlined text-sm">dashboard_customize</span>
+            <span className="hidden sm:inline">{lang === 'sl' ? 'Prilagodi' : 'Layout'}</span>
+          </button>
         </div>
 
-        <button
-          onClick={() => setCustomizeVisible(true)}
-          className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--accent-gold)] flex items-center gap-1 flex-shrink-0"
-          title={lang === 'sl' ? 'Prilagodi začetni zaslon' : 'Customize Home'}
-        >
-          <span className="material-symbols-outlined text-sm">dashboard_customize</span>
-          <span className="hidden sm:inline">{lang === 'sl' ? 'Prilagodi' : 'Layout'}</span>
-        </button>
+        <h1 className="font-sacred text-2xl sm:text-3xl font-bold text-[var(--text-main)] tracking-tight leading-tight">
+          {greetingText}
+        </h1>
+        <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
+          {greetingSubText}
+        </p>
       </section>
 
-      <SacredDivider label={lang === 'sl' ? 'Vera pred strahom' : 'Walk With Christ'} />
+      <SacredDivider label={lang === 'sl' ? 'Jezus Kristus v središču' : 'Jesus Christ At The Center'} />
 
       {orderedVisibleIds.map((id) => renderSection(id))}
 
@@ -739,7 +812,7 @@ export default function HomeDashboardScreen() {
                       type="checkbox"
                       checked={sec.enabled}
                       onChange={() => toggleSectionEnabled(sec.id)}
-                      className="rounded accent-amber-500 w-4 h-4"
+                      className="rounded accent-orange-500 w-4 h-4"
                     />
                     <span className="text-xs font-medium text-[var(--text-main)]">
                       {sectionLabels[sec.id]}
