@@ -1,294 +1,259 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
 import { WorkoutExercise } from '../../src/types';
+import { Badge, Button, Card, CardHeader, ChipGroup, EmptyState, Input, Segmented, useConfirm, useLang, useToast } from '../../src/ui';
+
+const SCALE = [1, 2, 3, 4, 5];
+const WORKOUT_TYPES = ['Moč / Fitnes', 'Tek', 'Kolo', 'Hoja', 'Plavanje', 'Mobilnost', 'Šport'];
 
 export default function FitnessAndWellnessScreen() {
-  const {
-    state,
-    todayDateStr,
-    saveWorkoutLog,
-    deleteWorkoutLog,
-    saveDailyCheckIn,
-  } = useApp();
-
-  const lang = state.settings.language;
+  const { state, todayDateStr, saveWorkoutLog, deleteWorkoutLog, saveDailyCheckIn } = useApp();
+  const { L } = useLang();
+  const toast = useToast();
+  const confirm = useConfirm();
   const workouts = state.workoutLogs || [];
-  const existingCheckIn = state.dailyCheckIns?.[todayDateStr];
+  const existing = state.dailyCheckIns?.[todayDateStr];
 
   const [tab, setTab] = useState<'checkin' | 'workout'>('checkin');
 
-  // 30-second Daily Check-In state
-  const [sleepHours, setSleepHours] = useState(
-    existingCheckIn?.sleepHours ? String(existingCheckIn.sleepHours) : '7.5'
-  );
-  const [energy, setEnergy] = useState(existingCheckIn?.energy || 4);
-  const [mood, setMood] = useState(existingCheckIn?.mood || 4);
-  const [stress, setStress] = useState(existingCheckIn?.stress || 2);
-  const [mainPriority, setMainPriority] = useState(existingCheckIn?.mainPriority || '');
-  const [gratitudeQuick, setGratitudeQuick] = useState(existingCheckIn?.gratitudeQuick || '');
-  const [checkInSaved, setCheckInSaved] = useState(false);
+  // Daily check-in
+  const [sleepHours, setSleepHours] = useState(existing?.sleepHours ? String(existing.sleepHours) : '');
+  const [energy, setEnergy] = useState(existing?.energy || 3);
+  const [mood, setMood] = useState(existing?.mood || 3);
+  const [stress, setStress] = useState(existing?.stress || 3);
+  const [mainPriority, setMainPriority] = useState(existing?.mainPriority || '');
+  const [gratitudeQuick, setGratitudeQuick] = useState(existing?.gratitudeQuick || '');
+  const [sleepError, setSleepError] = useState<string>();
+  const [savingCheckIn, setSavingCheckIn] = useState(false);
 
-  // Minimal Practical Workout Logger state
+  // Workout logger
   const [wDate, setWDate] = useState(todayDateStr);
-  const [wCategory, setWCategory] = useState('Moč / Fitnes');
+  const [wCategory, setWCategory] = useState(WORKOUT_TYPES[0]);
   const [duration, setDuration] = useState('60');
   const [wNotes, setWNotes] = useState('');
-  const [exercises, setExercises] = useState<WorkoutExercise[]>([
-    { id: 'ex_1', name: 'Počepi / Squats', sets: 4, reps: '8', weightKg: 80 },
-  ]);
-  const [newExName, setNewExName] = useState('');
-  const [newExSets, setNewExSets] = useState('3');
-  const [newExReps, setNewExReps] = useState('10');
-  const [newExWeight, setNewExWeight] = useState('');
+  const [exercises, setExercises] = useState<WorkoutExercise[]>([]);
+  const [ex, setEx] = useState({ name: '', sets: '3', reps: '10', weight: '' });
+  const [wError, setWError] = useState<string>();
+  const [savingWorkout, setSavingWorkout] = useState(false);
 
-  const weeklyWorkoutCount = useMemo(() => {
-    const cutoff = new Date(Date.now() - 7 * 86400000).toISOString().slice(0, 10);
-    return workouts.filter((w) => w.date >= cutoff).length;
-  }, [workouts]);
+  const weeklyCount = useMemo(() => {
+    const d = new Date(todayDateStr + 'T12:00:00');
+    d.setDate(d.getDate() - 6);
+    const cutoff = d.toISOString().slice(0, 10);
+    return workouts.filter((w) => w.date >= cutoff && w.date <= todayDateStr).length;
+  }, [workouts, todayDateStr]);
 
-  const handleSaveCheckIn = async () => {
+  const saveCheckIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const sh = sleepHours ? parseFloat(sleepHours.replace(',', '.')) : undefined;
+    if (sh !== undefined && !(sh >= 0 && sh <= 24)) {
+      setSleepError(L('Vpiši število ur med 0 in 24.', 'Enter hours between 0 and 24.'));
+      return;
+    }
+    setSleepError(undefined);
+    setSavingCheckIn(true);
     await saveDailyCheckIn({
       date: todayDateStr,
-      sleepHours: parseFloat(sleepHours) || undefined,
+      sleepHours: sh,
       energy,
       mood,
       stress,
       mainPriority: mainPriority.trim() || undefined,
       gratitudeQuick: gratitudeQuick.trim() || undefined,
     });
-    setCheckInSaved(true);
-    setTimeout(() => setCheckInSaved(false), 2000);
+    setSavingCheckIn(false);
+    toast.success(L('Dnevni pregled počutja je shranjen.', 'Daily check-in saved.'));
   };
 
-  const handleAddExerciseRow = () => {
-    if (!newExName.trim()) return;
-    setExercises([
-      ...exercises,
+  const addExercise = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ex.name.trim()) return;
+    setExercises((list) => [
+      ...list,
       {
         id: `ex_${Date.now()}`,
-        name: newExName.trim(),
-        sets: parseInt(newExSets, 10) || 3,
-        reps: newExReps.trim() || '10',
-        weightKg: newExWeight ? parseFloat(newExWeight) : undefined,
+        name: ex.name.trim(),
+        sets: Math.max(1, parseInt(ex.sets, 10) || 1),
+        reps: ex.reps.trim() || '—',
+        weightKg: ex.weight ? parseFloat(ex.weight.replace(',', '.')) || undefined : undefined,
       },
     ]);
-    setNewExName('');
-    setNewExWeight('');
+    setEx({ name: '', sets: ex.sets, reps: ex.reps, weight: '' });
+    setWError(undefined);
   };
 
-  const handleSaveWorkout = async () => {
+  const saveWorkout = async () => {
+    const mins = parseInt(duration, 10);
+    if (!(mins > 0)) {
+      setWError(L('Vpiši trajanje v minutah.', 'Enter the duration in minutes.'));
+      return;
+    }
+    if (exercises.length === 0 && !wNotes.trim() && wCategory === WORKOUT_TYPES[0]) {
+      setWError(L('Dodaj vsaj eno vajo ali opombo.', 'Add at least one exercise or a note.'));
+      return;
+    }
+    setSavingWorkout(true);
     await saveWorkoutLog({
       date: wDate || todayDateStr,
-      category: wCategory,
+      category: wCategory.trim() || WORKOUT_TYPES[0],
       exercises,
-      durationMinutes: parseInt(duration, 10) || 45,
+      durationMinutes: mins,
       notes: wNotes.trim() || undefined,
     });
+    setSavingWorkout(false);
+    setExercises([]);
     setWNotes('');
-    setTab('workout');
+    setWError(undefined);
+    toast.success(L('Vadba je zabeležena.', 'Workout logged.'));
+  };
+
+  const removeWorkout = async (id: string) => {
+    const ok = await confirm({ title: L('Izbrišem vadbo?', 'Delete workout?'), confirmLabel: L('Izbriši', 'Delete'), tone: 'danger' });
+    if (ok) {
+      await deleteWorkoutLog(id);
+      toast.info(L('Vadba je izbrisana.', 'Workout deleted.'));
+    }
   };
 
   return (
-    <LBODIShell showBackButton subtitle="Trening, spanec in dnevno počutje">
-      <section className="lbodi-card thermal-top-edge p-4 space-y-3">
-        <h1 className="font-sacred text-2xl font-semibold text-[var(--text-main)]">
-          {lang === 'sl' ? 'Telesno zdravje in check-in' : 'Fitness & Daily Check-In'}
-        </h1>
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            onClick={() => setTab('checkin')}
-            className={`py-2 rounded-xl text-xs font-semibold border ${
-              tab === 'checkin'
-                ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-            }`}
-          >
-            Dnevni check-in (30s)
-          </button>
-          <button
-            onClick={() => setTab('workout')}
-            className={`py-2 rounded-xl text-xs font-semibold border ${
-              tab === 'workout'
-                ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-            }`}
-          >
-            Dnevnik vadbe ({weeklyWorkoutCount}/teden)
-          </button>
-        </div>
-      </section>
+    <AppShell
+      title={L('Trening in počutje', 'Training & wellbeing')}
+      description={L('Spanec, energija in vadba na enem mestu.', 'Sleep, energy and training in one place.')}
+      back
+      section={L('Več', 'More')}
+    >
+      <Segmented
+        label={L('Pogled', 'View')}
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'checkin', label: L('Dnevni pregled', 'Daily check-in'), icon: 'gauge' },
+          { value: 'workout', label: L('Vadba', 'Workouts'), icon: 'dumbbell', count: weeklyCount || undefined },
+        ]}
+      />
 
-      {tab === 'checkin' && (
-        <section className="lbodi-card p-4 space-y-3">
-          <div>
-            <label className="text-xs text-[var(--accent-gold)] block mb-1">Ure spanja</label>
-            <input
-              type="number"
-              step="0.5"
-              value={sleepHours}
-              onChange={(e) => setSleepHours(e.target.value)}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
+      {tab === 'checkin' ? (
+        <Card>
+          <form onSubmit={saveCheckIn} noValidate className="space-y-5">
+            <CardHeader
+              title={L('Kako si danes?', 'How are you today?')}
+              description={existing ? L('Današnji pregled že obstaja. Lahko ga posodobiš.', 'Today’s check-in exists. You can update it.') : L('Traja 30 sekund.', 'Takes 30 seconds.')}
             />
-          </div>
-
-          {[
-            ['Energija (1–5)', energy, setEnergy],
-            ['Razpoloženje (1–5)', mood, setMood],
-            ['Stres (1 = miren, 5 = zelo napet)', stress, setStress],
-          ].map(([label, val, setter]: any, idx) => (
-            <div key={idx}>
-              <span className="text-xs text-[var(--text-main)] block mb-1">{label}</span>
-              <div className="grid grid-cols-5 gap-1.5">
-                {[1, 2, 3, 4, 5].map((n) => (
-                  <button
-                    key={n}
-                    onClick={() => setter(n)}
-                    className={`py-2 rounded-xl text-xs font-bold border ${
-                      val === n
-                        ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                        : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                    }`}
-                  >
-                    {n}
-                  </button>
-                ))}
-              </div>
+            <Input
+              type="number"
+              inputMode="decimal"
+              step="0.5"
+              min={0}
+              max={24}
+              label={L('Ure spanja', 'Hours of sleep')}
+              value={sleepHours}
+              error={sleepError}
+              onChange={(e) => setSleepHours(e.target.value)}
+              className="max-w-[200px]"
+            />
+            <div className="grid gap-5 sm:grid-cols-3">
+              <ChipGroup label={L('Energija', 'Energy')} value={energy} onChange={setEnergy} columns={5} options={SCALE.map((n) => ({ value: n, label: String(n) }))} />
+              <ChipGroup label={L('Razpoloženje', 'Mood')} value={mood} onChange={setMood} columns={5} options={SCALE.map((n) => ({ value: n, label: String(n) }))} />
+              <ChipGroup label={L('Stres (1 = miren)', 'Stress (1 = calm)')} value={stress} onChange={setStress} columns={5} options={SCALE.map((n) => ({ value: n, label: String(n) }))} />
             </div>
-          ))}
-
-          <input
-            value={mainPriority}
-            onChange={(e) => setMainPriority(e.target.value)}
-            placeholder="Glavna prioriteta dneva..."
-            className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-          />
-          <input
-            value={gratitudeQuick}
-            onChange={(e) => setGratitudeQuick(e.target.value)}
-            placeholder="Kratka zahvala Bogu..."
-            className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-          />
-
-          <button onClick={handleSaveCheckIn} className="w-full py-3 rounded-xl lbodi-gold-btn text-xs">
-            {checkInSaved ? 'Shranjeno ✓' : 'Shrani 30-sekundni check-in'}
-          </button>
-        </section>
-      )}
-
-      {tab === 'workout' && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Input label={L('Glavna prioriteta dneva', 'Main priority today')} optionalLabel={L('neobvezno', 'optional')} value={mainPriority} onChange={(e) => setMainPriority(e.target.value)} />
+              <Input label={L('Kratka zahvala Bogu', 'A short thanks to God')} optionalLabel={L('neobvezno', 'optional')} value={gratitudeQuick} onChange={(e) => setGratitudeQuick(e.target.value)} />
+            </div>
+            <div className="flex justify-end">
+              <Button type="submit" variant="primary" loading={savingCheckIn}>
+                {existing ? L('Posodobi', 'Update') : L('Shrani', 'Save')}
+              </Button>
+            </div>
+          </form>
+        </Card>
+      ) : (
         <>
-          <section className="lbodi-card p-4 space-y-3">
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                type="date"
-                value={wDate}
-                onChange={(e) => setWDate(e.target.value)}
-                className="rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
-              />
-              <input
-                value={wCategory}
-                onChange={(e) => setWCategory(e.target.value)}
-                placeholder="Tip vadbe (Fitnes, Tek...)"
-                className="rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
-              />
-            </div>
-
-            <div className="space-y-1.5">
-              {exercises.map((ex) => (
-                <div
-                  key={ex.id}
-                  className="p-2 rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] flex justify-between text-xs"
-                >
-                  <span className="text-[var(--text-main)]">
-                    {ex.name} — {ex.sets}×{ex.reps} {ex.weightKg ? `(${ex.weightKg} kg)` : ''}
-                  </span>
-                  <button
-                    onClick={() => setExercises(exercises.filter((x) => x.id !== ex.id))}
-                    className="text-red-400"
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
-
-            <div className="grid grid-cols-4 gap-1.5 text-xs">
-              <input
-                value={newExName}
-                onChange={(e) => setNewExName(e.target.value)}
-                placeholder="Vaja"
-                className="col-span-2 rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-[var(--text-main)]"
-              />
-              <input
-                value={newExSets}
-                onChange={(e) => setNewExSets(e.target.value)}
-                placeholder="Ser."
-                className="rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-[var(--text-main)]"
-              />
-              <input
-                value={newExReps}
-                onChange={(e) => setNewExReps(e.target.value)}
-                placeholder="Pon."
-                className="rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-[var(--text-main)]"
-              />
-            </div>
-            <div className="flex gap-2">
-              <input
-                value={newExWeight}
-                onChange={(e) => setNewExWeight(e.target.value)}
-                placeholder="Teža kg (opcijsko)"
-                className="flex-1 rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
-              />
-              <button
-                onClick={handleAddExerciseRow}
-                className="px-3 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--accent-gold)]"
-              >
-                + Dodaj vajo
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              <input
-                value={duration}
-                onChange={(e) => setDuration(e.target.value)}
-                placeholder="Trajanje (min)"
-                className="rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
-              />
-              <input
-                value={wNotes}
-                onChange={(e) => setWNotes(e.target.value)}
-                placeholder="Opombe..."
-                className="rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
-              />
-            </div>
-
-            <button onClick={handleSaveWorkout} className="w-full py-2.5 rounded-xl lbodi-gold-btn text-xs">
-              Shrani vadbo
-            </button>
-          </section>
-
-          <section className="space-y-2">
-            {workouts.map((w) => (
-              <div key={w.id} className="lbodi-card p-3.5 text-xs space-y-1">
-                <div className="flex justify-between">
-                  <span className="font-semibold text-[var(--accent-gold)]">
-                    {w.date} • {w.category} ({w.durationMinutes || 45} min)
-                  </span>
-                  <button onClick={() => deleteWorkoutLog(w.id)} className="text-red-400">
-                    Izbriši
-                  </button>
-                </div>
-                {w.exercises.map((ex) => (
-                  <p key={ex.id} className="text-[var(--text-main)]">
-                    • {ex.name}: {ex.sets}×{ex.reps} {ex.weightKg ? `@ ${ex.weightKg}kg` : ''}
-                  </p>
+          <Card>
+            <CardHeader title={L('Nova vadba', 'New workout')} description={L(`Ta teden: ${weeklyCount}`, `This week: ${weeklyCount}`)} />
+            <div className="mt-4 grid gap-4 sm:grid-cols-3">
+              <Input type="date" label={L('Datum', 'Date')} value={wDate} max={todayDateStr} onChange={(e) => setWDate(e.target.value)} />
+              <Input label={L('Vrsta vadbe', 'Workout type')} list="workout-types" value={wCategory} onChange={(e) => setWCategory(e.target.value)} />
+              <Input type="number" inputMode="numeric" min={1} label={L('Trajanje (min)', 'Duration (min)')} value={duration} onChange={(e) => setDuration(e.target.value)} />
+              <datalist id="workout-types">
+                {WORKOUT_TYPES.map((t) => (
+                  <option key={t} value={t} />
                 ))}
-              </div>
-            ))}
+              </datalist>
+            </div>
+
+            <div className="mt-5 border-t border-line pt-4">
+              <span className="field-label">{L('Vaje', 'Exercises')}</span>
+              {exercises.length ? (
+                <ul className="mb-3 divide-y divide-line rounded-lg border border-line">
+                  {exercises.map((x) => (
+                    <li key={x.id} className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
+                      <span className="min-w-0 truncate text-fg">{x.name}</span>
+                      <span className="flex shrink-0 items-center gap-2">
+                        <span className="tabular text-fg-2">
+                          {x.sets}×{x.reps}
+                          {x.weightKg ? ` · ${x.weightKg} kg` : ''}
+                        </span>
+                        <Button size="sm" variant="ghost" iconOnly icon="x" aria-label={L(`Odstrani ${x.name}`, `Remove ${x.name}`)} onClick={() => setExercises((l) => l.filter((y) => y.id !== x.id))} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <form onSubmit={addExercise} className="grid grid-cols-6 items-end gap-2" noValidate>
+                <Input className="col-span-6 sm:col-span-3" aria-label={L('Vaja', 'Exercise')} placeholder={L('Vaja, npr. počepi', 'Exercise, e.g. squats')} value={ex.name} onChange={(e) => setEx({ ...ex, name: e.target.value })} />
+                <Input className="col-span-2 sm:col-span-1" type="number" inputMode="numeric" min={1} aria-label={L('Serije', 'Sets')} placeholder={L('Serije', 'Sets')} value={ex.sets} onChange={(e) => setEx({ ...ex, sets: e.target.value })} />
+                <Input className="col-span-2 sm:col-span-1" aria-label={L('Ponovitve', 'Reps')} placeholder={L('Pon.', 'Reps')} value={ex.reps} onChange={(e) => setEx({ ...ex, reps: e.target.value })} />
+                <Input className="col-span-2 sm:col-span-1" type="number" inputMode="decimal" aria-label={L('Teža v kg', 'Weight in kg')} placeholder="kg" value={ex.weight} onChange={(e) => setEx({ ...ex, weight: e.target.value })} />
+                <Button type="submit" variant="outline" icon="plus" className="col-span-6" disabled={!ex.name.trim()}>
+                  {L('Dodaj vajo', 'Add exercise')}
+                </Button>
+              </form>
+            </div>
+
+            <Input className="mt-4" label={L('Opombe', 'Notes')} optionalLabel={L('neobvezno', 'optional')} value={wNotes} onChange={(e) => setWNotes(e.target.value)} />
+            {wError ? <p className="field-error mt-3" role="alert">{wError}</p> : null}
+            <div className="mt-4 flex justify-end">
+              <Button variant="primary" onClick={saveWorkout} loading={savingWorkout}>
+                {L('Shrani vadbo', 'Save workout')}
+              </Button>
+            </div>
+          </Card>
+
+          <section aria-labelledby="workout-history" className="space-y-3">
+            <h2 id="workout-history" className="text-section">
+              {L('Zgodovina vadb', 'Workout history')}
+            </h2>
+            <Card padded={false}>
+              {workouts.length === 0 ? (
+                <EmptyState compact icon="dumbbell" title={L('Še ni zabeleženih vadb', 'No workouts logged yet')} />
+              ) : (
+                <ul className="divide-y divide-line">
+                  {workouts.map((w) => (
+                    <li key={w.id} className="flex items-start gap-3 px-4 py-3 sm:px-5">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="tabular text-sm font-medium text-fg">{w.date}</span>
+                          <Badge>{w.category}</Badge>
+                          <span className="tabular text-xs text-fg-3">{w.durationMinutes || 45} min</span>
+                        </div>
+                        {w.exercises.length ? (
+                          <p className="mt-1 text-sm text-fg-2">
+                            {w.exercises.map((x) => `${x.name} ${x.sets}×${x.reps}${x.weightKg ? ` @ ${x.weightKg} kg` : ''}`).join(' · ')}
+                          </p>
+                        ) : null}
+                        {w.notes ? <p className="mt-0.5 text-sm text-fg-3">{w.notes}</p> : null}
+                      </div>
+                      <Button size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={L('Izbriši vadbo', 'Delete workout')} onClick={() => removeWorkout(w.id)} />
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Card>
           </section>
         </>
       )}
-    </LBODIShell>
+    </AppShell>
   );
 }

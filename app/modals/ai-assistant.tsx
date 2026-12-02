@@ -1,385 +1,359 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell, CrossIcon } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
 import { DEFAULT_AI_PRIVACY } from '../../src/data/faithData';
 import { buildAuthorizedAIContext } from '../../src/services/aiPrivacyService';
 import { AIMessage, AIPrivacySettings } from '../../src/types';
+import { Badge, Button, Dialog, EmptyState, Icon, Notice, Switch, cx, useConfirm, useLang, useToast } from '../../src/ui';
 
-const SUGGESTED_PROMPTS_SL = [
-  'Pomagaj mi načrtovati današnji dan.',
-  'Kako lahko postanem bolj discipliniran?',
-  'Pomagaj mi razumeti današnji svetopisemski odlomek.',
-  'Napiši kratko molitev.',
-  'Analiziraj moje navade zadnjega tedna.',
-  'Pomagaj mi izboljšati prehrano.',
-  'Spomni me, zakaj sem začel.',
-  'Pomagaj mi pri oblikovanju življenjskih ciljev.',
+const PROMPTS: [string, string][] = [
+  ['Pomagaj mi načrtovati današnji dan.', 'Help me plan my day.'],
+  ['Kako lahko postanem bolj discipliniran?', 'How can I become more disciplined?'],
+  ['Pomagaj mi razumeti današnji svetopisemski odlomek.', 'Help me understand today’s Bible passage.'],
+  ['Napiši kratko molitev.', 'Write a short prayer.'],
+  ['Analiziraj moje navade zadnjega tedna.', 'Analyse my habits from the last week.'],
+  ['Spomni me, zakaj sem začel.', 'Remind me why I started.'],
 ];
 
 export default function LBODIAIAssistantScreen() {
-  const {
-    state,
-    createAIConversation,
-    appendAIMessages,
-    deleteAIConversation,
-    clearAllAIConversations,
-    updateAIPrivacy,
-  } = useApp();
-
-  const lang = state.settings.language;
+  const { state, createAIConversation, appendAIMessages, deleteAIConversation, clearAllAIConversations, updateAIPrivacy } = useApp();
+  const { lang, L } = useLang();
+  const toast = useToast();
+  const confirm = useConfirm();
   const conversations = state.aiConversations || [];
   const privacy = state.settings.aiPrivacy || DEFAULT_AI_PRIVACY;
+  const userName = (state.settings.profileName || '').split(' ')[0] || L('Ti', 'You');
 
-  const [activeConvId, setActiveConvId] = useState<string>(conversations[0]?.id || '');
-  const [inputText, setInputText] = useState('');
-  const [isSending, setIsSending] = useState(false);
-  const [errorBanner, setErrorBanner] = useState<{ code?: string; message: string } | null>(null);
-  const [showPrivacyPanel, setShowPrivacyPanel] = useState(false);
-  const [showConvList, setShowConvList] = useState(false);
-  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
+  const [activeId, setActiveId] = useState<string>(conversations[0]?.id || '');
+  const [input, setInput] = useState('');
+  const [sending, setSending] = useState(false);
+  const [error, setError] = useState<{ code?: string; message: string } | null>(null);
+  const [privacyOpen, setPrivacyOpen] = useState(false);
+  const [listOpen, setListOpen] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const activeConv = useMemo(
-    () => conversations.find((c) => c.id === activeConvId) || conversations[0] || null,
-    [conversations, activeConvId]
-  );
+  const active = useMemo(() => conversations.find((c) => c.id === activeId) || conversations[0] || null, [conversations, activeId]);
+  const messages = active?.messages || [];
+  const sharedCount = useMemo(() => buildAuthorizedAIContext(state, privacy).sharedCategories.length, [state, privacy]);
 
-  const messages = activeConv?.messages || [];
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [messages.length, sending]);
 
-  const handleNewChat = async () => {
-    const newId = await createAIConversation('Nov pogovor');
-    setActiveConvId(newId);
-    setShowConvList(false);
-    setErrorBanner(null);
-  };
-
-  const sendMessageText = async (rawPrompt: string) => {
-    const text = rawPrompt.trim();
-    if (!text || isSending) return;
-
-    let convId = activeConv?.id;
-    if (!convId) {
-      convId = await createAIConversation(text.slice(0, 42));
-      setActiveConvId(convId);
-    }
-
-    const userMsg: AIMessage = {
-      id: `m_u_${Date.now()}`,
-      role: 'user',
-      content: text,
-      createdAt: new Date().toISOString(),
-    };
-
-    const historyForApi = [...messages, userMsg].map((m) => ({
-      role: m.role,
-      content: m.content,
-    }));
-
-    setInputText('');
-    setIsSending(true);
-    setErrorBanner(null);
-
-    await appendAIMessages(convId, [userMsg]);
-
+  /** Ask the server for a reply to the given history (user message already stored). */
+  const requestReply = async (convId: string, history: { role: string; content: string }[]) => {
+    setSending(true);
+    setError(null);
     try {
-      const authorizedContext = buildAuthorizedAIContext(state, privacy);
-      const response = await fetch('/api/ai/chat', {
+      const res = await fetch('/api/ai/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: historyForApi,
-          authorizedContext,
-          language: lang,
-        }),
+        body: JSON.stringify({ messages: history, authorizedContext: buildAuthorizedAIContext(state, privacy), language: lang }),
       });
-
-      const data = await response.json().catch(() => ({
-        ok: false,
-        code: 'INVALID_RESPONSE',
-        error: 'Neveljaven odgovor strežnika.',
-      }));
-
-      if (!response.ok || !data.ok) {
-        setErrorBanner({
+      const data = await res.json().catch(() => ({ ok: false, code: 'INVALID_RESPONSE' }));
+      if (!res.ok || !data.ok) {
+        setError({
           code: data.code,
           message:
             data.code === 'AI_NOT_CONFIGURED'
-              ? 'Strežniški API ključ GEMINI_API_KEY še ni nastavljen v Vercel Environment Variables. Ko ga dodaš, bo LBODI AI takoj odgovarjal z resničnim modelom Gemini.'
-              : data.error || 'LBODI AI trenutno ni dosegljiv.',
+              ? L('LBODI AI na strežniku še ni nastavljen.', 'LBODI AI is not configured on the server yet.')
+              : data.code === 'RATE_LIMITED'
+              ? L('Preveč zahtev. Počakaj trenutek in poskusi znova.', 'Too many requests. Wait a moment and try again.')
+              : L('LBODI AI trenutno ni dosegljiv.', 'LBODI AI is unavailable right now.'),
         });
       } else {
-        const assistantMsg: AIMessage = {
-          id: `m_a_${Date.now()}`,
-          role: 'assistant',
-          content: data.reply,
-          createdAt: new Date().toISOString(),
-          model: data.model,
-        };
-        await appendAIMessages(convId, [assistantMsg]);
+        await appendAIMessages(convId, [
+          { id: `m_a_${Date.now()}`, role: 'assistant', content: data.reply, createdAt: new Date().toISOString(), model: data.model },
+        ]);
       }
     } catch {
-      setErrorBanner({
-        code: 'NETWORK_ERROR',
-        message:
-          'Povezava do /api/ai/chat ni uspela (lokalni Expo dev strežnik brez Vercel serverless okolja ali manjkajoča omrežna povezava). Na Vercelu preveri še GEMINI_API_KEY.',
-      });
+      setError({ code: 'NETWORK_ERROR', message: L('Ni povezave s strežnikom. Preveri internetno povezavo.', 'Could not reach the server. Check your connection.') });
     } finally {
-      setIsSending(false);
+      setSending(false);
     }
   };
 
-  const handleRetryLast = () => {
-    const lastUser = [...messages].reverse().find((m) => m.role === 'user');
-    if (lastUser) sendMessageText(lastUser.content);
+  const send = async (raw: string) => {
+    const text = raw.trim();
+    if (!text || sending) return;
+    let convId = active?.id;
+    if (!convId) {
+      convId = await createAIConversation(text.slice(0, 42));
+      setActiveId(convId);
+    }
+    const userMsg: AIMessage = { id: `m_u_${Date.now()}`, role: 'user', content: text, createdAt: new Date().toISOString() };
+    setInput('');
+    await appendAIMessages(convId, [userMsg]);
+    await requestReply(convId, [...messages, userMsg].map((m) => ({ role: m.role, content: m.content })));
   };
 
-  const handleCopy = (msg: AIMessage) => {
+  // Retry without duplicating the user's last message.
+  const retry = () => {
+    if (!active || !messages.length) return;
+    const lastUserIdx = messages.map((m) => m.role).lastIndexOf('user');
+    if (lastUserIdx < 0) return;
+    requestReply(active.id, messages.slice(0, lastUserIdx + 1).map((m) => ({ role: m.role, content: m.content })));
+  };
+
+  const newChat = async () => {
+    const id = await createAIConversation(L('Nov pogovor', 'New conversation'));
+    setActiveId(id);
+    setListOpen(false);
+    setError(null);
+    inputRef.current?.focus();
+  };
+
+  const copy = (m: AIMessage) => {
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
-      navigator.clipboard.writeText(msg.content).catch(() => {});
-      setCopiedMsgId(msg.id);
-      setTimeout(() => setCopiedMsgId(null), 1500);
+      navigator.clipboard.writeText(m.content).then(
+        () => toast.success(L('Kopirano.', 'Copied.')),
+        () => toast.error(L('Kopiranje ni uspelo.', 'Copy failed.'))
+      );
     }
   };
 
-  const privacyToggles: { key: keyof AIPrivacySettings; label: string; sensitive?: boolean }[] = [
-    { key: 'allowHabits', label: 'Navade in opravljeni dnevi' },
-    { key: 'allowGoals', label: 'Osebni cilji' },
-    { key: 'allowVision', label: 'Življenjska vizija' },
-    { key: 'allowWorkouts', label: 'Vadbe in fitnes' },
-    { key: 'allowNutrition', label: 'Prehrana (dnevni zapisi)' },
-    { key: 'allowSleep', label: 'Spanje in počutje' },
-    { key: 'allowJournal', label: 'Osebni dnevnik (občutljivo)', sensitive: true },
-    { key: 'allowPrayers', label: 'Molitve (občutljivo)', sensitive: true },
-    { key: 'allowDisciplineTracker', label: 'Disciplina in čistost (občutljivo)', sensitive: true },
+  const toggles: { key: keyof AIPrivacySettings; label: string; sensitive?: boolean }[] = [
+    { key: 'allowHabits', label: L('Navade in opravljeni dnevi', 'Habits and completed days') },
+    { key: 'allowGoals', label: L('Osebni cilji', 'Personal goals') },
+    { key: 'allowVision', label: L('Življenjska vizija', 'Life vision') },
+    { key: 'allowWorkouts', label: L('Vadbe', 'Workouts') },
+    { key: 'allowSleep', label: L('Spanec in počutje', 'Sleep and wellbeing') },
+    { key: 'allowJournal', label: L('Osebni dnevnik', 'Personal journal'), sensitive: true },
+    { key: 'allowPrayers', label: L('Molitve', 'Prayers'), sensitive: true },
+    { key: 'allowDisciplineTracker', label: L('Števec discipline', 'Discipline counter'), sensitive: true },
   ];
 
   return (
-    <LBODIShell showBackButton subtitle="Vera • Disciplina • Rast">
-      {/* Header Bar */}
-      <section className="lbodi-card thermal-top-edge p-4 space-y-3">
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <div className="flex items-center gap-1.5 text-[var(--accent-gold)]">
-              <CrossIcon size={14} />
-              <span className="text-[11px] font-semibold uppercase tracking-widest">
-                LBODI AI
-              </span>
-            </div>
-            <h1 className="font-sacred text-2xl font-semibold text-[var(--text-main)]">
-              {lang === 'sl' ? 'Tvoj premišljeni spremljevalec' : 'Faith & Discipline Companion'}
-            </h1>
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Deluje prek varnega strežniškega klica (/api/ai/chat) in uporablja samo izrecno dovoljene podatke.
-            </p>
-          </div>
-          <div className="flex gap-1.5">
-            <button
-              onClick={() => setShowConvList(!showConvList)}
-              className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)]"
-            >
-              Pogovori ({conversations.length})
-            </button>
-            <button
-              onClick={handleNewChat}
-              className="px-2.5 py-1.5 rounded-xl lbodi-gold-btn text-xs"
-            >
-              + Nov
-            </button>
-          </div>
-        </div>
+    <AppShell
+      title="LBODI AI"
+      description={L('Premišljen spremljevalec za vero, disciplino in rast.', 'A thoughtful companion for faith, discipline and growth.')}
+      back
+      section={L('Več', 'More')}
+      actions={
+        <>
+          <Button variant="outline" icon="history" onClick={() => setListOpen(true)}>
+            <span className="hidden sm:inline">{L('Pogovori', 'Conversations')}</span>
+            <span className="tabular text-fg-3">{conversations.length}</span>
+          </Button>
+          <Button variant="primary" icon="plus" onClick={newChat}>
+            {L('Nov', 'New')}
+          </Button>
+        </>
+      }
+    >
+      <button
+        type="button"
+        onClick={() => setPrivacyOpen(true)}
+        className="card flex w-full items-center gap-3 px-4 py-3 text-left transition-colors duration-fast hover:bg-surface-2/70"
+      >
+        <Icon name="shield-check" size={18} className="shrink-0 text-success" />
+        <span className="min-w-0 flex-1 text-sm">
+          <span className="font-medium text-fg">{L('Zasebnost konteksta', 'Context privacy')}</span>
+          <span className="block text-fg-2">
+            {L(`AI vidi ${sharedCount} izrecno dovoljenih kategorij podatkov.`, `AI sees ${sharedCount} explicitly allowed data categories.`)}
+          </span>
+        </span>
+        <Icon name="chevron-right" size={16} className="text-fg-3" />
+      </button>
 
-        <div className="flex flex-wrap gap-2">
-          <button
-            onClick={() => setShowPrivacyPanel(!showPrivacyPanel)}
-            className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-gold)] text-[11px] text-[var(--accent-gold)] flex items-center gap-1"
-          >
-            <span className="material-symbols-outlined text-sm">lock</span>
-            <span>Zasebnost konteksta ({buildAuthorizedAIContext(state, privacy).sharedCategories.length} vključenih)</span>
-          </button>
-          <button
-            onClick={() =>
-              sendMessageText(
-                'Pripravi moj tedenski pregled na podlagi dejanskih dovoljenih podatkov: opravljene navade, zgrešene navade, vadbe, prehrana in konkretni naslednji koraki.'
+      {error ? (
+        <Notice
+          tone="warning"
+          title={error.message}
+          action={
+            error.code !== 'AI_NOT_CONFIGURED' ? (
+              <Button size="sm" variant="outline" icon="refresh-cw" onClick={retry}>
+                {L('Poskusi znova', 'Retry')}
+              </Button>
+            ) : null
+          }
+        >
+          {error.code === 'AI_NOT_CONFIGURED'
+            ? L(
+                'Skrbnik mora v okolju strežnika (Vercel → Environment Variables) nastaviti ključ GEMINI_API_KEY. Ključ nikoli ni v aplikaciji.',
+                'An admin must set GEMINI_API_KEY in the server environment (Vercel → Environment Variables). The key is never in the app.'
               )
-            }
-            className="px-2.5 py-1.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-main)]"
-          >
-            Moj tedenski pregled
-          </button>
-        </div>
+            : null}
+        </Notice>
+      ) : null}
+
+      <section aria-label={L('Pogovor', 'Conversation')} aria-live="polite" className="min-h-[40vh]">
+        {messages.length === 0 ? (
+          <div className="card px-4 py-8 sm:px-6">
+            <p className="scripture text-center text-2xl text-fg">{L('O čem želiš danes razmišljati?', 'What would you like to reflect on today?')}</p>
+            <p className="mx-auto mt-2 max-w-md text-center text-sm text-fg-2">
+              {L(
+                'LBODI AI loči med svetopisemskimi navedki in lastnimi nasveti ter si nikoli ne izmišlja tvojih podatkov.',
+                'LBODI AI separates Scripture quotes from its own advice and never invents your data.'
+              )}
+            </p>
+            <div className="mx-auto mt-6 grid max-w-2xl gap-2 sm:grid-cols-2">
+              {[...PROMPTS, ['Pripravi moj tedenski pregled iz dovoljenih podatkov.', 'Prepare my weekly review from allowed data.'] as [string, string]].map(([sl, en]) => (
+                <button key={sl} type="button" onClick={() => send(L(sl, en))} className="rounded-lg border border-line bg-surface px-3.5 py-2.5 text-left text-sm text-fg transition-colors duration-fast hover:border-line-strong hover:bg-surface-2">
+                  {L(sl, en)}
+                </button>
+              ))}
+            </div>
+          </div>
+        ) : (
+          <ol className="space-y-4">
+            {messages.map((m) => {
+              const mine = m.role === 'user';
+              return (
+                <li key={m.id} className={cx('flex', mine ? 'justify-end' : 'justify-start')}>
+                  <div className={cx('group max-w-[88%] sm:max-w-[78%]', mine && 'text-right')}>
+                    <div className={cx('mb-1 flex items-center gap-2 text-xs text-fg-3', mine && 'justify-end')}>
+                      <span className="font-medium text-fg-2">{mine ? userName : 'LBODI AI'}</span>
+                      <button
+                        type="button"
+                        onClick={() => copy(m)}
+                        className="rounded px-1 opacity-100 transition-opacity hover:text-fg focus-visible:opacity-100 sm:opacity-0 sm:group-hover:opacity-100"
+                        aria-label={L('Kopiraj sporočilo', 'Copy message')}
+                      >
+                        <Icon name="copy" size={13} />
+                      </button>
+                    </div>
+                    <div
+                      className={cx(
+                        'whitespace-pre-wrap rounded-xl px-4 py-3 text-left text-[15px] leading-relaxed',
+                        mine ? 'bg-accent text-accent-fg' : 'border border-line bg-surface text-fg'
+                      )}
+                    >
+                      {m.content}
+                    </div>
+                  </div>
+                </li>
+              );
+            })}
+            {sending ? (
+              <li className="flex justify-start" aria-label={L('LBODI AI piše', 'LBODI AI is typing')}>
+                <div className="flex items-center gap-2 rounded-xl border border-line bg-surface px-4 py-3 text-sm text-fg-2">
+                  <Icon name="loader-circle" size={15} className="animate-spin" />
+                  {L('Razmišljam …', 'Thinking …')}
+                </div>
+              </li>
+            ) : null}
+          </ol>
+        )}
+        <div ref={endRef} />
       </section>
 
-      {/* Conversations List Drawer */}
-      {showConvList && (
-        <section className="lbodi-card p-3.5 space-y-2">
-          <div className="flex justify-between items-center">
-            <span className="text-xs font-semibold text-[var(--text-main)]">Shranjeni pogovori</span>
-            {conversations.length > 0 && (
-              <button
-                onClick={async () => {
-                  await clearAllAIConversations();
-                  setActiveConvId('');
-                }}
-                className="text-[11px] text-red-400"
-              >
-                Počisti vse
-              </button>
-            )}
-          </div>
-          {conversations.map((c) => (
-            <div
-              key={c.id}
-              className={`p-2.5 rounded-xl flex justify-between items-center text-xs cursor-pointer border ${
-                c.id === activeConv?.id
-                  ? 'bg-[var(--bg-elevated)] border-[var(--border-gold)]'
-                  : 'bg-[var(--bg-lowest)] border-[var(--border-subtle)]'
-              }`}
-              onClick={() => {
-                setActiveConvId(c.id);
-                setShowConvList(false);
-              }}
-            >
-              <span className="truncate text-[var(--text-main)]">{c.title}</span>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  deleteAIConversation(c.id);
-                }}
-                className="text-red-400 ml-2"
-              >
-                <span className="material-symbols-outlined text-sm">delete</span>
-              </button>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {/* AI Privacy Controls */}
-      {showPrivacyPanel && (
-        <section className="lbodi-card p-4 space-y-2.5">
-          <span className="text-xs font-semibold text-[var(--accent-gold)] block">
-            Katere podatke sme videti LBODI AI?
-          </span>
-          <p className="text-[11px] text-[var(--text-muted)]">
-            Dnevnik, molitve in števec čistosti so privzeto IZKLOPLJENI in se nikoli ne pošljejo modelu brez tvojega dovoljenja.
-          </p>
-          <div className="space-y-1.5">
-            {privacyToggles.map((item) => (
-              <label
-                key={item.key}
-                className="flex items-center justify-between text-xs p-2 rounded-lg bg-[var(--bg-lowest)] cursor-pointer"
-              >
-                <span className={item.sensitive ? 'text-[var(--accent-gold)]' : 'text-[var(--text-main)]'}>
-                  {item.label}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={Boolean(privacy[item.key])}
-                  onChange={(e) => updateAIPrivacy({ [item.key]: e.target.checked })}
-                  className="accent-amber-500 w-4 h-4"
-                />
-              </label>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {/* Honest Server Error Banner */}
-      {errorBanner && (
-        <section className="p-3.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs space-y-2">
-          <p className="font-semibold text-amber-200">{errorBanner.message}</p>
-          {errorBanner.code === 'AI_NOT_CONFIGURED' && (
-            <p className="text-[11px] text-[var(--text-muted)]">
-              Konfiguracija za Vercel: dodaj okoljsko spremenljivko <code className="text-[var(--accent-gold)]">GEMINI_API_KEY</code> v Vercel Project Settings → Environment Variables in ponovno zaženi deploy.
-            </p>
-          )}
-          <button
-            onClick={handleRetryLast}
-            className="px-3 py-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--accent-gold)] text-[11px] font-semibold"
-          >
-            Poskusi znova
-          </button>
-        </section>
-      )}
-
-      {/* Empty State + Starter Prompts */}
-      {messages.length === 0 ? (
-        <section className="lbodi-card p-4 space-y-3">
-          <p className="font-sacred text-xl text-[var(--text-main)]">
-            {lang === 'sl' ? 'O čem želiš danes razmišljati?' : 'How can I support you today?'}
-          </p>
-          <p className="text-xs text-[var(--text-muted)]">
-            LBODI AI jasno razlikuje med svetopisemskimi referencami in AI nasveti ter nikoli ne izmišlja tvojih podatkov.
-          </p>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-            {SUGGESTED_PROMPTS_SL.map((p, idx) => (
-              <button
-                key={idx}
-                onClick={() => sendMessageText(p)}
-                className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] hover:border-[var(--border-gold)] text-left text-xs text-[var(--text-main)] transition-colors"
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-        </section>
-      ) : (
-        /* Messages Stream */
-        <section className="space-y-2.5">
-          {messages.map((m) => (
-            <div
-              key={m.id}
-              className={`p-3.5 rounded-2xl border text-xs sm:text-sm leading-relaxed space-y-1.5 ${
-                m.role === 'user'
-                  ? 'bg-[var(--bg-elevated)] border-[var(--border-gold)] ml-6'
-                  : 'lbodi-card mr-4'
-              }`}
-            >
-              <div className="flex justify-between items-center text-[10px] text-[var(--text-muted)]">
-                <span className="font-semibold uppercase text-[var(--accent-gold)]">
-                  {m.role === 'user' ? 'Luka' : `LBODI AI${m.model ? ` (${m.model})` : ''}`}
-                </span>
-                <button onClick={() => handleCopy(m)} className="hover:text-[var(--text-main)]">
-                  {copiedMsgId === m.id ? 'Kopirano ✓' : 'Kopiraj'}
-                </button>
-              </div>
-              <div className="text-[var(--text-main)] whitespace-pre-wrap">{m.content}</div>
-            </div>
-          ))}
-          {isSending && (
-            <div className="lbodi-card p-3.5 mr-4 text-xs text-[var(--text-muted)] animate-pulse">
-              LBODI AI pripravlja premišljen odgovor...
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Composer */}
-      <section className="lbodi-card p-3 flex gap-2 items-end sticky bottom-20 md:bottom-4 z-20">
+      <form
+        className="card sticky bottom-[calc(76px+env(safe-area-inset-bottom))] z-20 flex items-end gap-2 p-2 shadow-lg md:bottom-4"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send(input);
+        }}
+      >
+        <label htmlFor="ai-input" className="sr-only">
+          {L('Sporočilo', 'Message')}
+        </label>
         <textarea
-          value={inputText}
-          onChange={(e) => setInputText(e.target.value)}
+          id="ai-input"
+          ref={inputRef}
+          rows={1}
+          value={input}
+          onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey) {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
-              sendMessageText(inputText);
+              send(input);
             }
           }}
-          rows={2}
-          placeholder={
-            lang === 'sl'
-              ? 'Vprašaj za načrt dneva, razlago odlomka, molitev ali pregled navad...'
-              : 'Ask LBODI AI...'
-          }
-          className="flex-1 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)] resize-none focus:border-[var(--accent-gold)] focus:outline-none"
+          placeholder={L('Vprašaj LBODI AI …', 'Ask LBODI AI …')}
+          className="max-h-40 min-h-[40px] flex-1 resize-none border-0 bg-transparent px-2 py-2 text-[15px] text-fg placeholder:text-fg-3 focus:outline-none"
         />
-        <button
-          onClick={() => sendMessageText(inputText)}
-          disabled={isSending || !inputText.trim()}
-          className="px-4 py-2.5 rounded-xl lbodi-gold-btn text-xs disabled:opacity-40"
-        >
-          {lang === 'sl' ? 'Pošlji' : 'Send'}
-        </button>
-      </section>
-    </LBODIShell>
+        <Button type="submit" variant="primary" iconOnly icon="send" aria-label={L('Pošlji', 'Send')} disabled={!input.trim()} loading={sending} />
+      </form>
+
+      <Dialog
+        open={listOpen}
+        onClose={() => setListOpen(false)}
+        title={L('Shranjeni pogovori', 'Saved conversations')}
+        footer={
+          conversations.length ? (
+            <Button
+              variant="danger-ghost"
+              icon="trash-2"
+              onClick={async () => {
+                const ok = await confirm({
+                  title: L('Izbrišem vse pogovore?', 'Delete all conversations?'),
+                  description: L('Vsi pogovori z LBODI AI bodo trajno izbrisani s te naprave.', 'All LBODI AI conversations will be permanently deleted from this device.'),
+                  confirmLabel: L('Izbriši vse', 'Delete all'),
+                  tone: 'danger',
+                });
+                if (!ok) return;
+                await clearAllAIConversations();
+                setActiveId('');
+                setListOpen(false);
+              }}
+            >
+              {L('Izbriši vse', 'Delete all')}
+            </Button>
+          ) : null
+        }
+      >
+        {conversations.length === 0 ? (
+          <EmptyState compact icon="message-square" title={L('Ni shranjenih pogovorov', 'No saved conversations')} />
+        ) : (
+          <ul className="-mx-1 space-y-1">
+            {conversations.map((c) => (
+              <li key={c.id} className={cx('flex items-center gap-1 rounded-lg', c.id === active?.id && 'bg-surface-2')}>
+                <button
+                  type="button"
+                  className="min-w-0 flex-1 px-3 py-2.5 text-left"
+                  aria-current={c.id === active?.id ? 'true' : undefined}
+                  onClick={() => {
+                    setActiveId(c.id);
+                    setListOpen(false);
+                    setError(null);
+                  }}
+                >
+                  <span className="block truncate text-sm font-medium text-fg">{c.title}</span>
+                  <span className="text-xs text-fg-3">{L(`${c.messages.length} sporočil`, `${c.messages.length} messages`)}</span>
+                </button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  icon="trash-2"
+                  aria-label={L('Izbriši pogovor', 'Delete conversation')}
+                  onClick={async () => {
+                    if (await confirm({ title: L('Izbrišem pogovor?', 'Delete conversation?'), confirmLabel: L('Izbriši', 'Delete'), tone: 'danger' })) deleteAIConversation(c.id);
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </Dialog>
+
+      <Dialog
+        open={privacyOpen}
+        onClose={() => setPrivacyOpen(false)}
+        title={L('Katere podatke sme videti LBODI AI?', 'What may LBODI AI see?')}
+        description={L(
+          'Podatki se pošljejo samo ob vprašanju in samo iz vklopljenih kategorij. Občutljive kategorije so privzeto izklopljene.',
+          'Data is sent only when you ask, and only from enabled categories. Sensitive categories are off by default.'
+        )}
+      >
+        <div className="space-y-4">
+          {toggles.map((t) => (
+            <Switch
+              key={t.key}
+              checked={Boolean(privacy[t.key])}
+              onChange={(v) => updateAIPrivacy({ [t.key]: v })}
+              label={
+                <span className="flex items-center gap-2">
+                  {t.label}
+                  {t.sensitive ? <Badge tone="warning">{L('občutljivo', 'sensitive')}</Badge> : null}
+                </span>
+              }
+            />
+          ))}
+        </div>
+      </Dialog>
+    </AppShell>
   );
 }

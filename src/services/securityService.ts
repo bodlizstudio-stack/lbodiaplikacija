@@ -9,31 +9,78 @@ import { CompleteAppState } from '../db/database';
 
 const PIN_KEY = 'GET_UP_LUKA_SECURE_PIN_V1';
 
-export async function savePinCode(pin: string): Promise<void> {
-  if (Platform.OS === 'web') {
-    await AsyncStorage.setItem(PIN_KEY, pin);
-    return;
-  }
+const HASH_PREFIX = 'sha256:';
+
+function hasWebCrypto(): boolean {
+  return typeof globalThis !== 'undefined' && !!(globalThis as any).crypto?.subtle;
+}
+
+async function sha256Hex(input: string): Promise<string> {
+  const data = new TextEncoder().encode(input);
+  const digest = await (globalThis as any).crypto.subtle.digest('SHA-256', data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function randomSalt(): string {
+  const bytes = new Uint8Array(16);
+  (globalThis as any).crypto.getRandomValues(bytes);
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/** Stored format: 'sha256:<salt>:<hex>' (web). Legacy plaintext values are still accepted and upgraded. */
+async function encodePin(pin: string): Promise<string> {
+  if (!hasWebCrypto()) return pin;
+  const salt = randomSalt();
+  return `${HASH_PREFIX}${salt}:${await sha256Hex(salt + pin)}`;
+}
+
+async function readStoredPin(): Promise<string | null> {
+  if (Platform.OS === 'web') return AsyncStorage.getItem(PIN_KEY);
   try {
-    await SecureStore.setItemAsync(PIN_KEY, pin);
+    return await SecureStore.getItemAsync(PIN_KEY);
   } catch {
-    await AsyncStorage.setItem(PIN_KEY, pin);
+    return AsyncStorage.getItem(PIN_KEY);
   }
 }
 
-export async function verifyPinCode(inputPin: string): Promise<boolean> {
-  let stored: string | null = null;
+async function writeStoredPin(value: string): Promise<void> {
   if (Platform.OS === 'web') {
-    stored = await AsyncStorage.getItem(PIN_KEY);
-  } else {
+    await AsyncStorage.setItem(PIN_KEY, value);
+    return;
+  }
+  try {
+    await SecureStore.setItemAsync(PIN_KEY, value);
+  } catch {
+    await AsyncStorage.setItem(PIN_KEY, value);
+  }
+}
+
+export async function savePinCode(pin: string): Promise<void> {
+  await writeStoredPin(await encodePin(pin));
+}
+
+export async function verifyPinCode(inputPin: string): Promise<boolean> {
+  const stored = await readStoredPin();
+  if (!stored) return true;
+  if (stored.startsWith(HASH_PREFIX)) {
+    if (!hasWebCrypto()) return false;
+    const [salt, hash] = stored.slice(HASH_PREFIX.length).split(':');
+    return (await sha256Hex(salt + inputPin)) === hash;
+  }
+  // Legacy plaintext PIN: verify, then upgrade to a salted hash.
+  const ok = stored === inputPin;
+  if (ok && hasWebCrypto()) {
     try {
-      stored = await SecureStore.getItemAsync(PIN_KEY);
+      await writeStoredPin(await encodePin(inputPin));
     } catch {
-      stored = await AsyncStorage.getItem(PIN_KEY);
+      /* keep legacy value */
     }
   }
-  if (!stored) return true;
-  return stored === inputPin;
+  return ok;
 }
 
 export async function hasStoredPin(): Promise<boolean> {
@@ -113,7 +160,7 @@ export async function exportCompleteBackup(state: CompleteAppState): Promise<{
   message: string;
 }> {
   const backupPayload = {
-    app: 'GET UP — Luka Bodlaj Personal OS',
+    app: 'LBODI',
     exportedAt: new Date().toISOString(),
     data: state,
   };
@@ -124,7 +171,7 @@ export async function exportCompleteBackup(state: CompleteAppState): Promise<{
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `get-up-luka-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `lbodi-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     return { success: true, message: 'Backup downloaded.' };

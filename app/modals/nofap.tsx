@@ -1,634 +1,471 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { useRouter, useLocalSearchParams } from 'expo-router';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { useLocalSearchParams } from 'expo-router';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell, CrossIcon } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
 import { DEFAULT_DISCIPLINE_PRIVACY } from '../../src/data/faithData';
 import { NOFAP_MILESTONES } from '../../src/data/seedData';
-import {
-  calculateNoFapStreak,
-  getDayOfWeek,
-  parseDateStringUTCNoon,
-} from '../../src/utils/dateUtils';
+import { calculateNoFapStreak, getDayOfWeek, parseDateStringUTCNoon } from '../../src/utils/dateUtils';
+import { Badge, Button, Card, CardHeader, Dialog, Icon, Input, ProgressBar, Stat, Switch, Textarea, cx, slDays, useGo, useLang, useToast } from '../../src/ui';
 
-export default function DisciplinePurityScreen() {
-  const router = useRouter();
-  const params = useLocalSearchParams<{ emergency?: string }>();
-  const {
-    state,
-    todayDateStr,
-    setNoFapStartDate,
-    resetNoFapStreak,
-    updateDisciplinePrivacy,
-  } = useApp();
+/** ISO (UTC) → value for <input type="datetime-local"> in local time. */
+function toLocalInput(iso: string) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const p = (x: number) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
 
-  const lang = state.settings.language;
-  const privacy = state.settings.disciplinePrivacy || DEFAULT_DISCIPLINE_PRIVACY;
-
-  // Derived strictly from persisted startTimestamp — survives browser reloads
-  const [nowMs, setNowMs] = useState(Date.now());
+/** Isolated 1s ticker so the rest of the page doesn't re-render every second. */
+function LiveCounter({ startIso }: { startIso: string }) {
+  const { L } = useLang();
+  const [now, setNow] = useState(Date.now());
   useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
-
-  const currentStreak = useMemo(
-    () => calculateNoFapStreak(state.nofapState.startTimestamp, nowMs),
-    [state.nofapState.startTimestamp, nowMs]
+  const s = calculateNoFapStreak(startIso, now);
+  const cells = [
+    { v: String(s.days), l: L('dni', 'days') },
+    { v: String(s.hours).padStart(2, '0'), l: L('ur', 'hrs') },
+    { v: String(s.minutes).padStart(2, '0'), l: 'min' },
+    { v: String(s.seconds).padStart(2, '0'), l: L('sek', 'sec') },
+  ];
+  return (
+    <div className="grid grid-cols-4 gap-px overflow-hidden rounded-lg border border-line bg-line" role="timer" aria-live="off">
+      {cells.map((c) => (
+        <div key={c.l} className="bg-surface-2 px-2 py-4 text-center">
+          <span className="tabular block text-3xl font-semibold tracking-tight text-fg sm:text-4xl">{c.v}</span>
+          <span className="text-xs text-fg-3">{c.l}</span>
+        </div>
+      ))}
+    </div>
   );
+}
 
-  const longestDays = Math.floor(
-    Math.max(state.nofapState.longestStreakSeconds, currentStreak.totalSeconds) / 86400
-  );
+const WEEKDAYS_SL = ['P', 'T', 'S', 'Č', 'P', 'S', 'N'];
+const WEEKDAYS_EN = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
-  const totalSuccessfulDays = useMemo(() => {
-    const pastSeconds = state.nofapHistory.reduce((acc, h) => acc + h.durationSeconds, 0);
-    return Math.floor((pastSeconds + currentStreak.totalSeconds) / 86400);
-  }, [state.nofapHistory, currentStreak.totalSeconds]);
+export default function DisciplinePurityScreen() {
+  const params = useLocalSearchParams<{ emergency?: string }>();
+  const { state, todayDateStr, setNoFapStartDate, resetNoFapStreak, updateDisciplinePrivacy } = useApp();
+  const { lang, L } = useLang();
+  const toast = useToast();
+  const go = useGo();
+  const privacy = state.settings.disciplinePrivacy || DEFAULT_DISCIPLINE_PRIVACY;
+  const startIso = state.nofapState.startTimestamp;
 
-  const nextMilestone = useMemo(
-    () => NOFAP_MILESTONES.find((m) => m.days > currentStreak.days) || NOFAP_MILESTONES[NOFAP_MILESTONES.length - 1],
-    [currentStreak.days]
-  );
+  // Day-resolution values (recomputed on render; the live counter ticks separately).
+  const streak = calculateNoFapStreak(startIso, Date.now());
+  const longestDays = Math.floor(Math.max(state.nofapState.longestStreakSeconds, streak.totalSeconds) / 86400);
+  const totalDays = Math.floor((state.nofapHistory.reduce((a, h) => a + h.durationSeconds, 0) + streak.totalSeconds) / 86400);
+  const next = NOFAP_MILESTONES.find((m) => m.days > streak.days) || NOFAP_MILESTONES[NOFAP_MILESTONES.length - 1];
+  const prev = [...NOFAP_MILESTONES].reverse().find((m) => m.days <= streak.days);
+  const toNextPct = prev ? ((streak.days - prev.days) / Math.max(1, next.days - prev.days)) * 100 : (streak.days / next.days) * 100;
+  const goalDays = privacy.personalGoalDays || 365;
 
-  // Modals
-  const [startModalVisible, setStartModalVisible] = useState(false);
-  const [customDateStr, setCustomDateStr] = useState(
-    state.nofapState.startTimestamp.slice(0, 16).replace('T', ' ')
-  );
-  const [personalReason, setPersonalReason] = useState(privacy.personalReason);
-  const [goalDays, setGoalDays] = useState(String(privacy.personalGoalDays || 365));
-  const [customTitle, setCustomTitle] = useState(privacy.customTitle);
-  const [dateError, setDateError] = useState('');
+  // Settings dialog
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [startInput, setStartInput] = useState('');
+  const [reason, setReason] = useState(privacy.personalReason);
+  const [goalInput, setGoalInput] = useState(String(goalDays));
+  const [titleInput, setTitleInput] = useState(privacy.customTitle);
+  const [setupErrors, setSetupErrors] = useState<{ date?: string; goal?: string }>({});
 
-  const [resetModalVisible, setResetModalVisible] = useState(false);
+  // Reset dialog
+  const [resetOpen, setResetOpen] = useState(false);
   const [resetReason, setResetReason] = useState('');
-  const [postResetEncouragement, setPostResetEncouragement] = useState(false);
+  const [encouragement, setEncouragement] = useState(false);
 
-  // Full-Screen "Potrebujem moč / I Need Strength" Support Experience
-  const [supportVisible, setSupportVisible] = useState(params.emergency === '1');
-  const [groundingSec, setGroundingSec] = useState(60);
-  const [groundingRunning, setGroundingRunning] = useState(false);
-
+  // Support ("I need strength")
+  const [supportOpen, setSupportOpen] = useState(params.emergency === '1');
+  const [breathLeft, setBreathLeft] = useState(60);
+  const [breathing, setBreathing] = useState(params.emergency === '1');
+  const breathEnd = useRef<number | null>(null);
   useEffect(() => {
-    if (!supportVisible || !groundingRunning) return;
-    const t = setInterval(() => {
-      setGroundingSec((prev) => {
-        if (prev <= 1) {
-          setGroundingRunning(false);
-          return 0;
-        }
-        return prev - 1;
-      });
-    }, 1000);
-    return () => clearInterval(t);
-  }, [supportVisible, groundingRunning]);
+    if (!supportOpen || !breathing) return;
+    breathEnd.current = Date.now() + breathLeft * 1000;
+    const id = setInterval(() => {
+      const left = Math.max(0, Math.round(((breathEnd.current || 0) - Date.now()) / 1000));
+      setBreathLeft(left);
+      if (left === 0) setBreathing(false);
+    }, 250);
+    return () => clearInterval(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [supportOpen, breathing]);
+  const breathPhase = (() => {
+    const t = (60 - breathLeft) % 14;
+    return t < 4 ? L('Vdihni', 'Breathe in') : t < 8 ? L('Zadrži', 'Hold') : L('Izdihni', 'Breathe out');
+  })();
 
-  // Monthly History Calendar
+  // Calendar
   const todayObj = parseDateStringUTCNoon(todayDateStr);
   const [calYear, setCalYear] = useState(todayObj.getUTCFullYear());
   const [calMonth, setCalMonth] = useState(todayObj.getUTCMonth());
-
-  const calCells = useMemo(() => {
-    const firstStr = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-01`;
-    const dow = getDayOfWeek(firstStr);
-    const leading = dow === 0 ? 6 : dow - 1;
-    const daysCount = new Date(Date.UTC(calYear, calMonth + 1, 0)).getUTCDate();
-    const list: (string | null)[] = [];
-    for (let i = 0; i < leading; i++) list.push(null);
-    for (let d = 1; d <= daysCount; d++) {
-      list.push(`${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
-    }
+  const cells = useMemo(() => {
+    const first = `${calYear}-${String(calMonth + 1).padStart(2, '0')}-01`;
+    const dow = getDayOfWeek(first);
+    const lead = dow === 0 ? 6 : dow - 1;
+    const count = new Date(Date.UTC(calYear, calMonth + 1, 0)).getUTCDate();
+    const list: (string | null)[] = Array(lead).fill(null);
+    for (let d = 1; d <= count; d++) list.push(`${calYear}-${String(calMonth + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`);
     return list;
   }, [calYear, calMonth]);
+  const startDay = startIso.slice(0, 10);
+  const setbacks = useMemo(() => new Set(state.nofapHistory.map((h) => h.endTimestamp.slice(0, 10))), [state.nofapHistory]);
+  const monthLabel = new Date(Date.UTC(calYear, calMonth, 15)).toLocaleDateString(L('sl-SI', 'en-GB'), { month: 'long', year: 'numeric' });
+  const shiftMonth = (d: number) => {
+    const m = calMonth + d;
+    setCalYear(calYear + Math.floor(m / 12));
+    setCalMonth(((m % 12) + 12) % 12);
+  };
 
-  const streakStartDateOnly = state.nofapState.startTimestamp.slice(0, 10);
-  const setbackDates = useMemo(
-    () => new Set(state.nofapHistory.map((h) => h.endTimestamp.slice(0, 10))),
-    [state.nofapHistory]
-  );
+  const openSetup = () => {
+    setStartInput(toLocalInput(startIso));
+    setReason(privacy.personalReason);
+    setGoalInput(String(goalDays));
+    setTitleInput(privacy.customTitle);
+    setSetupErrors({});
+    setSetupOpen(true);
+  };
 
-  const handleSaveStartConfig = async () => {
-    const normalized = customDateStr.trim().replace(' ', 'T');
-    const parsed = new Date(normalized);
-    if (isNaN(parsed.getTime()) || parsed.getTime() > Date.now()) {
-      setDateError(
-        lang === 'sl'
-          ? 'Vnesi veljaven pretekli datum in uro (YYYY-MM-DD HH:MM).'
-          : 'Enter a valid past date and time (YYYY-MM-DD HH:MM).'
-      );
-      return;
-    }
-    setDateError('');
-    await setNoFapStartDate(parsed.toISOString());
+  const saveSetup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = new Date(startInput);
+    const g = parseInt(goalInput, 10);
+    const errs: typeof setupErrors = {};
+    if (!startInput || isNaN(parsed.getTime()) || parsed.getTime() > Date.now()) errs.date = L('Vnesi veljaven datum in uro v preteklosti.', 'Enter a valid date and time in the past.');
+    if (!(g > 0)) errs.goal = L('Cilj mora biti pozitivno število dni.', 'The goal must be a positive number of days.');
+    setSetupErrors(errs);
+    if (Object.keys(errs).length) return;
+    if (parsed.toISOString() !== new Date(startIso).toISOString()) await setNoFapStartDate(parsed.toISOString());
     await updateDisciplinePrivacy({
-      personalReason: personalReason.trim() || privacy.personalReason,
-      personalGoalDays: parseInt(goalDays, 10) || 365,
-      customTitle: customTitle.trim() || 'Disciplina in čistost',
+      personalReason: reason.trim() || privacy.personalReason,
+      personalGoalDays: g,
+      customTitle: titleInput.trim() || L('Disciplina in čistost', 'Discipline & purity'),
     });
-    setStartModalVisible(false);
+    setSetupOpen(false);
+    toast.success(L('Nastavitve so shranjene.', 'Settings saved.'));
   };
 
-  const handleConfirmReset = async () => {
-    await resetNoFapStreak(resetReason);
+  const confirmReset = async () => {
+    await resetNoFapStreak(resetReason.trim());
     setResetReason('');
-    setResetModalVisible(false);
-    setPostResetEncouragement(true);
+    setResetOpen(false);
+    setEncouragement(true);
   };
+
+  const title = privacy.customTitle || L('Disciplina in čistost', 'Discipline & purity');
 
   return (
-    <LBODIShell showBackButton subtitle={privacy.customTitle || 'Disciplina in čistost'}>
-      {/* Gentle Post-Reset Christian Encouragement */}
-      {postResetEncouragement && (
-        <section className="lbodi-card p-4 border-[var(--border-gold)] space-y-2">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="font-sacred text-lg font-semibold text-[var(--accent-gold)]">
-                {lang === 'sl'
-                  ? 'En neuspeh ne izbriše vsega napredka. Vstani in nadaljuj.'
-                  : 'One setback does not erase all your progress. Rise and keep walking.'}
-              </p>
-              <p className="text-xs text-[var(--text-muted)] mt-1">
-                Pregovori 24,16 — &ldquo;Kajti sedemkrat pade pravični in spet vstane.&rdquo;
+    <AppShell
+      title={title}
+      description={L('Zasebna zaveza. Vidna samo tebi na tej napravi.', 'A private commitment. Visible only to you on this device.')}
+      back
+      section={L('Več', 'More')}
+      actions={
+        <Button variant="outline" icon="settings" onClick={openSetup}>
+          {L('Nastavi', 'Set up')}
+        </Button>
+      }
+    >
+      {encouragement ? (
+        <Card className="border-accent/40">
+          <div className="flex items-start gap-3">
+            <Icon name="heart" size={18} className="mt-1 shrink-0 text-accent-text" />
+            <div className="min-w-0 flex-1">
+              <p className="text-base font-semibold text-fg">{L('En padec ne izbriše vsega napredka. Vstani in nadaljuj.', 'One setback does not erase your progress. Rise and keep walking.')}</p>
+              <p className="scripture mt-1 text-sm text-fg-2">
+                {L('»Kajti sedemkrat pade pravični in spet vstane.« — Prg 24,16', '“For a just man falleth seven times, and riseth up again.” — Proverbs 24:16')}
               </p>
             </div>
-            <button onClick={() => setPostResetEncouragement(false)}>
-              <span className="material-symbols-outlined text-base text-[var(--text-muted)]">
-                close
-              </span>
-            </button>
+            <Button size="sm" variant="ghost" iconOnly icon="x" aria-label={L('Zapri', 'Close')} onClick={() => setEncouragement(false)} />
           </div>
-        </section>
-      )}
+        </Card>
+      ) : null}
 
-      {/* Main Counter Card */}
-      <section className="lbodi-card thermal-top-edge p-5 space-y-4">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <span className="text-[11px] uppercase tracking-wider text-[var(--accent-gold)] font-semibold">
-              {lang === 'sl' ? 'Zasebna zaveza' : 'Purity & Self-Control'}
+      <Card>
+        <LiveCounter startIso={startIso} />
+        <div className="mt-5">
+          <div className="mb-1.5 flex items-center justify-between text-sm">
+            <span className="text-fg-2">
+              {L('Naslednji mejnik', 'Next milestone')}: <span className="font-medium text-fg">{lang === 'en' ? next.titleEn : next.titleSl}</span>
             </span>
-            <h1 className="font-sacred text-2xl sm:text-3xl font-semibold text-[var(--text-main)]">
-              {privacy.customTitle || 'Disciplina in čistost'}
-            </h1>
+            <span className="tabular text-fg-3">{Math.max(0, next.days - streak.days)} {L('dni do cilja', 'days to go')}</span>
           </div>
-          <span className="text-xs px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] text-[var(--accent-gold)] border border-[var(--border-gold)] font-semibold">
-            {currentStreak.days} {lang === 'sl' ? 'dni' : 'days'}
-          </span>
+          <ProgressBar value={toNextPct} label={L('Napredek do naslednjega mejnika', 'Progress to next milestone')} />
         </div>
-
-        {/* Live Counter Derived From Persisted Timestamp */}
-        <div className="grid grid-cols-4 gap-2 text-center">
-          {[
-            { val: currentStreak.days, lbl: lang === 'sl' ? 'Dni' : 'Days' },
-            { val: String(currentStreak.hours).padStart(2, '0'), lbl: lang === 'sl' ? 'Ur' : 'Hrs' },
-            { val: String(currentStreak.minutes).padStart(2, '0'), lbl: lang === 'sl' ? 'Min' : 'Min' },
-            { val: String(currentStreak.seconds).padStart(2, '0'), lbl: lang === 'sl' ? 'Sek' : 'Sec' },
-          ].map((c, idx) => (
-            <div
-              key={idx}
-              className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]"
-            >
-              <span className="text-xl sm:text-2xl font-bold text-[var(--text-main)] block">
-                {c.val}
-              </span>
-              <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)]">
-                {c.lbl}
-              </span>
-            </div>
-          ))}
+        <div className="mt-5 grid grid-cols-3 gap-4 border-t border-line pt-4">
+          <Stat label={L('Začetek', 'Started')} value={<span className="text-base">{startDay}</span>} />
+          <Stat label={L('Najdaljši niz', 'Longest streak')} value={lang === 'en' ? `${longestDays} d` : slDays(longestDays)} />
+          <Stat label={L('Skupaj', 'Total')} value={lang === 'en' ? `${totalDays} d` : slDays(totalDays)} hint={L(`cilj ${goalDays}`, `goal ${goalDays}`)} />
         </div>
-
-        <div className="grid grid-cols-3 gap-2 text-center text-xs">
-          <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
-            <span className="text-[10px] text-[var(--text-muted)] block">
-              {lang === 'sl' ? 'Začetek niza' : 'Started'}
-            </span>
-            <span className="font-semibold text-[var(--text-main)]">
-              {streakStartDateOnly}
-            </span>
-          </div>
-          <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
-            <span className="text-[10px] text-[var(--text-muted)] block">
-              {lang === 'sl' ? 'Najdaljši niz' : 'Longest'}
-            </span>
-            <span className="font-semibold text-[var(--accent-gold)]">{longestDays} d</span>
-          </div>
-          <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
-            <span className="text-[10px] text-[var(--text-muted)] block">
-              {lang === 'sl' ? 'Naslednji mejnik' : 'Next Milestone'}
-            </span>
-            <span className="font-semibold text-[var(--accent-olive)]">
-              {nextMilestone.days} d
-            </span>
-          </div>
-        </div>
-
-        {/* Emergency Support Button */}
-        <button
-          onClick={() => {
-            setGroundingSec(60);
-            setGroundingRunning(true);
-            setSupportVisible(true);
-          }}
-          className="w-full py-3 rounded-xl lbodi-gold-btn text-sm flex items-center justify-center gap-2 shadow-lg"
-        >
-          <CrossIcon size={16} />
-          <span>{lang === 'sl' ? 'Potrebujem moč' : 'I Need Strength'}</span>
-        </button>
-
-        {/* Controls */}
-        <div className="grid grid-cols-2 gap-2">
-          <button
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row">
+          <Button
+            variant="primary"
+            size="lg"
+            icon="shield"
+            className="sm:flex-1"
             onClick={() => {
-              setCustomDateStr(state.nofapState.startTimestamp.slice(0, 16).replace('T', ' '));
-              setStartModalVisible(true);
+              setBreathLeft(60);
+              setBreathing(true);
+              setSupportOpen(true);
             }}
-            className="py-2 px-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)]"
           >
-            {lang === 'sl' ? 'Začni svojo pot / Nastavi' : 'Set Start & Goal'}
-          </button>
-          <button
-            onClick={() => setResetModalVisible(true)}
-            className="py-2 px-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs font-medium text-red-400"
-          >
-            {lang === 'sl' ? 'Zabeleži padec' : 'Record Setback'}
-          </button>
+            {L('Potrebujem moč', 'I need strength')}
+          </Button>
+          <Button variant="outline" size="lg" onClick={() => setResetOpen(true)}>
+            {L('Zabeleži padec', 'Record a setback')}
+          </Button>
         </div>
-      </section>
+      </Card>
 
-      {/* Personal Motivation Statement ("Zakaj sem začel?") */}
-      <section className="lbodi-card p-4 space-y-2">
-        <span className="text-[11px] uppercase tracking-wider text-[var(--accent-olive)] font-semibold block">
-          {lang === 'sl' ? 'Zakaj sem začel?' : 'Why I Started'}
-        </span>
-        <p className="font-sacred text-lg italic text-[var(--text-main)] leading-snug">
-          &ldquo;{privacy.personalReason}&rdquo;
-        </p>
-        <p className="text-[11px] text-[var(--text-muted)]">
-          {lang === 'sl'
-            ? `Skupno zabeleženih dni discipline: ${totalSuccessfulDays} dni • Cilj: ${privacy.personalGoalDays} dni`
-            : `Total recorded days: ${totalSuccessfulDays} days • Target: ${privacy.personalGoalDays} days`}
-        </p>
-      </section>
-
-      {/* Privacy Toggles */}
-      <section className="lbodi-card p-4 space-y-2.5">
-        <span className="text-[11px] uppercase tracking-wider text-[var(--accent-gold)] font-semibold block">
-          {lang === 'sl' ? 'Zasebnost' : 'Privacy Settings'}
-        </span>
-        <label className="flex items-center justify-between cursor-pointer text-xs text-[var(--text-main)]">
-          <span>
-            {lang === 'sl'
-              ? 'Skrij kartico discipline z domačega zaslona'
-              : 'Hide discipline card from Home Dashboard'}
-          </span>
-          <input
-            type="checkbox"
-            checked={privacy.hideFromDashboard}
-            onChange={(e) => updateDisciplinePrivacy({ hideFromDashboard: e.target.checked })}
-            className="w-4 h-4 rounded accent-amber-500"
-          />
-        </label>
-        <div className="flex gap-2">
-          <input
-            value={customTitle}
-            onChange={(e) => setCustomTitle(e.target.value)}
-            placeholder="Nevtralen naslov..."
-            className="flex-1 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] px-3 py-1.5 text-xs text-[var(--text-main)]"
-          />
-          <button
-            onClick={() => updateDisciplinePrivacy({ customTitle: customTitle.trim() || 'Disciplina' })}
-            className="px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--accent-gold)]"
-          >
-            {lang === 'sl' ? 'Preimenuj' : 'Save Title'}
-          </button>
+      <Card>
+        <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-fg-3">
+          <Icon name="compass" size={14} />
+          {L('Zakaj sem začel', 'Why I started')}
         </div>
-      </section>
+        <p className="scripture mt-2 text-lg text-fg">{privacy.personalReason}</p>
+      </Card>
 
-      {/* Monthly History Calendar (Progress, Setbacks, No Data clearly distinguished) */}
-      <section className="lbodi-card p-4 space-y-3">
-        <div className="flex items-center justify-between">
-          <span className="text-xs font-semibold text-[var(--text-main)]">
-            {lang === 'sl' ? 'Mesečni koledar napredka' : 'Monthly Progress Calendar'} ({calYear}-{String(calMonth + 1).padStart(2, '0')})
-          </span>
-          <div className="flex gap-1">
-            <button
-              onClick={() => {
-                if (calMonth === 0) {
-                  setCalMonth(11);
-                  setCalYear(calYear - 1);
-                } else setCalMonth(calMonth - 1);
-              }}
-              className="p-1 rounded bg-[var(--bg-lowest)] border border-[var(--border-subtle)]"
-            >
-              <span className="material-symbols-outlined text-sm">chevron_left</span>
-            </button>
-            <button
-              onClick={() => {
-                if (calMonth === 11) {
-                  setCalMonth(0);
-                  setCalYear(calYear + 1);
-                } else setCalMonth(calMonth + 1);
-              }}
-              className="p-1 rounded bg-[var(--bg-lowest)] border border-[var(--border-subtle)]"
-            >
-              <span className="material-symbols-outlined text-sm">chevron_right</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-7 gap-1 text-center">
-          {['P', 'T', 'S', 'Č', 'P', 'S', 'N'].map((d, i) => (
-            <span key={i} className="text-[10px] text-[var(--text-muted)] py-0.5">
+      <Card>
+        <CardHeader
+          title={monthLabel}
+          action={
+            <>
+              <Button size="sm" variant="ghost" iconOnly icon="chevron-left" aria-label={L('Prejšnji mesec', 'Previous month')} onClick={() => shiftMonth(-1)} />
+              <Button size="sm" variant="ghost" iconOnly icon="chevron-right" aria-label={L('Naslednji mesec', 'Next month')} onClick={() => shiftMonth(1)} />
+            </>
+          }
+        />
+        <div className="mt-4 grid grid-cols-7 gap-1 text-center">
+          {(lang === 'en' ? WEEKDAYS_EN : WEEKDAYS_SL).map((d, i) => (
+            <span key={i} className="pb-1 text-xs font-medium text-fg-3" aria-hidden="true">
               {d}
             </span>
           ))}
-          {calCells.map((dateStr, i) => {
-            if (!dateStr) return <div key={`b_${i}`} className="h-8" />;
-            const isSetback = setbackDates.has(dateStr);
-            const isProgressDay =
-              !isSetback && dateStr >= streakStartDateOnly && dateStr <= todayDateStr;
-
+          {cells.map((d, i) => {
+            if (!d) return <span key={`e${i}`} />;
+            const setback = setbacks.has(d);
+            const progress = !setback && d >= startDay && d <= todayDateStr;
             return (
-              <div
-                key={dateStr}
-                className={`h-8 rounded-lg flex items-center justify-center text-[11px] font-medium border ${
-                  isSetback
-                    ? 'bg-red-500/20 border-red-400/50 text-red-300'
-                    : isProgressDay
-                    ? 'bg-[var(--accent-olive)]/25 border-[var(--accent-olive)]/60 text-[var(--text-main)]'
-                    : 'bg-[var(--bg-lowest)] border-[var(--border-subtle)] text-[var(--text-muted)]'
-                }`}
+              <span
+                key={d}
+                aria-label={`${d}: ${setback ? L('padec', 'setback') : progress ? L('dan zvestobe', 'faithful day') : L('ni podatka', 'no data')}`}
+                className={cx(
+                  'tabular flex aspect-square items-center justify-center rounded-md text-sm',
+                  setback ? 'bg-danger-soft font-medium text-danger' : progress ? 'bg-success-soft font-medium text-success' : 'text-fg-3',
+                  d === todayDateStr && 'ring-1 ring-fg'
+                )}
               >
-                {Number(dateStr.slice(8, 10))}
-              </div>
+                {Number(d.slice(8))}
+              </span>
             );
           })}
         </div>
-
-        <div className="flex flex-wrap gap-3 text-[10px] text-[var(--text-muted)] pt-1">
-          <span className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded bg-[var(--accent-olive)] inline-block" /> Napredek
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded bg-red-400 inline-block" /> Zabeležen padec
-          </span>
-          <span className="flex items-center gap-1">
-            <span className="w-2.5 h-2.5 rounded bg-[var(--bg-lowest)] border border-[var(--border-subtle)] inline-block" /> Brez podatkov
-          </span>
+        <div className="mt-4 flex flex-wrap gap-4 text-xs text-fg-2">
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-success" />{L('Dan zvestobe', 'Faithful day')}</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-danger" />{L('Padec', 'Setback')}</span>
+          <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-sm bg-surface-3" />{L('Ni podatka', 'No data')}</span>
         </div>
-      </section>
+      </Card>
 
-      {/* Milestones (1d – 365d) */}
-      <section className="lbodi-card p-4 space-y-2">
-        <span className="text-[11px] uppercase tracking-wider text-[var(--accent-gold)] font-semibold block">
-          {lang === 'sl' ? 'Mejniki discipline' : 'Discipline Milestones'}
-        </span>
-        {NOFAP_MILESTONES.map((m) => {
-          const achieved = currentStreak.days >= m.days;
-          return (
-            <div
-              key={m.days}
-              className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] flex items-center justify-between"
-            >
-              <div className="flex items-center gap-2">
-                <span
-                  className={`material-symbols-outlined text-base ${
-                    achieved ? 'text-[var(--accent-olive)]' : 'text-[var(--text-muted)]'
-                  }`}
-                >
-                  {achieved ? 'verified' : 'lock'}
-                </span>
-                <span className="text-xs font-medium text-[var(--text-main)]">
-                  {lang === 'sl' ? m.titleSl : m.titleEn}
-                </span>
-              </div>
-              <span className="text-[11px] font-semibold text-[var(--accent-gold)]">
-                {achieved ? (lang === 'sl' ? 'Doseženo' : 'Reached') : `${m.days} d`}
-              </span>
-            </div>
-          );
-        })}
-      </section>
+      <Card padded={false}>
+        <div className="border-b border-line px-4 py-3 sm:px-5">
+          <h2 className="text-section">{L('Mejniki', 'Milestones')}</h2>
+        </div>
+        <ul className="divide-y divide-line">
+          {NOFAP_MILESTONES.map((m) => {
+            const done = streak.days >= m.days;
+            return (
+              <li key={m.days} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
+                <Icon name={done ? 'circle-check' : 'circle'} size={18} className={done ? 'text-success' : 'text-fg-3'} />
+                <span className={cx('flex-1 text-sm', done ? 'text-fg' : 'text-fg-2')}>{lang === 'en' ? m.titleEn : m.titleSl}</span>
+                {done ? <Badge tone="success">{L('Doseženo', 'Reached')}</Badge> : <span className="tabular text-xs text-fg-3">{m.days} d</span>}
+              </li>
+            );
+          })}
+        </ul>
+      </Card>
 
-      {/* Historical Records */}
-      {state.nofapHistory.length > 0 && (
-        <section className="lbodi-card p-4 space-y-2">
-          <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold block">
-            {lang === 'sl' ? 'Zgodovina preteklih obdobij' : 'Previous Periods'}
-          </span>
-          {state.nofapHistory.map((h) => (
-            <div
-              key={h.id}
-              className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs"
-            >
-              <div className="flex justify-between text-[var(--accent-gold)] font-medium">
-                <span>{Math.floor(h.durationSeconds / 86400)} dni</span>
-                <span>{h.endTimestamp.slice(0, 10)}</span>
-              </div>
-              {h.resetReason && (
-                <p className="text-[var(--text-muted)] mt-1">{h.resetReason}</p>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
+      {state.nofapHistory.length > 0 ? (
+        <Card padded={false}>
+          <div className="border-b border-line px-4 py-3 sm:px-5">
+            <h2 className="text-section">{L('Pretekla obdobja', 'Previous periods')}</h2>
+          </div>
+          <ul className="divide-y divide-line">
+            {state.nofapHistory.map((h) => {
+              const days = Math.floor(h.durationSeconds / 86400);
+              return (
+                <li key={h.id} className="px-4 py-2.5 sm:px-5">
+                  <div className="flex items-center justify-between text-sm">
+                    <span className="font-medium text-fg">{lang === 'en' ? `${days} days` : slDays(days)}</span>
+                    <span className="tabular text-fg-3">{h.endTimestamp.slice(0, 10)}</span>
+                  </div>
+                  {h.resetReason ? <p className="mt-0.5 text-sm text-fg-2">{h.resetReason}</p> : null}
+                </li>
+              );
+            })}
+          </ul>
+        </Card>
+      ) : null}
 
-      {/* Full-Screen Support Modal: "Potrebujem moč / I Need Strength" */}
-      {supportVisible && (
-        <div className="fixed inset-0 z-50 bg-[#0A0B0D] text-[#E3E2E5] overflow-y-auto p-5 flex flex-col justify-between">
-          <div className="max-w-md mx-auto w-full space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2 text-[#F97316]">
-                <CrossIcon size={16} />
-                <span className="text-xs uppercase tracking-widest font-semibold">
-                  {lang === 'sl' ? 'Podpora v skušnjavi' : 'Support In Temptation'}
-                </span>
-              </div>
-              <button
-                onClick={() => {
-                  setGroundingRunning(false);
-                  setSupportVisible(false);
-                }}
-                className="p-1.5 rounded-lg bg-[#1F2022] text-[#9CA3AF] border border-white/10"
-              >
-                <span className="material-symbols-outlined text-lg">close</span>
-              </button>
-            </div>
+      <Card>
+        <CardHeader title={L('Zasebnost', 'Privacy')} icon="eye-off" />
+        <Switch
+          className="mt-4"
+          checked={privacy.hideFromDashboard}
+          onChange={(v) => updateDisciplinePrivacy({ hideFromDashboard: v })}
+          label={L('Skrij kartico z zaslona Danes', 'Hide the card from Today')}
+          description={L('Števec ostane dostopen samo tukaj.', 'The counter stays accessible only here.')}
+        />
+      </Card>
 
-            <div className="p-5 rounded-xl bg-[#1F2022] border border-[#F97316]/35 thermal-top-edge space-y-3">
-              <h2 className="font-sacred text-2xl sm:text-3xl font-bold leading-tight text-[#E3E2E5]">
-                {lang === 'sl'
-                  ? 'Skušnjava ni tvoja identiteta. Danes se lahko odločiš drugače.'
-                  : 'Temptation is not your identity. Today you can choose differently.'}
-              </h2>
-              <p className="text-xs text-[#9CA3AF] leading-relaxed">
-                {lang === 'sl'
-                  ? '1 Korinčanom 10,13 — Bog je zvest in ti s preizkušnjo vedno pokaže tudi izhod.'
-                  : '1 Corinthians 10:13 — God is faithful and always provides a way of escape.'}
-              </p>
-            </div>
-
-            {/* 60-Second Grounding Exercise */}
-            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 text-center space-y-2">
-              <span className="text-[11px] uppercase tracking-wider text-[#F97316] font-semibold block">
-                {lang === 'sl' ? 'Umiritev dihanja (60 sekund)' : '60-Second Grounding'}
-              </span>
-              <p className="font-sacred text-4xl font-bold text-[#E3E2E5]">
-                00:{String(groundingSec).padStart(2, '0')}
-              </p>
-              <p className="text-xs text-[#9CA3AF]">
-                {lang === 'sl'
-                  ? 'Počasi vdihni 4 sekunde, zadrži 4 sekunde, izdihni 6 sekund.'
-                  : 'Inhale calmly 4s, hold 4s, exhale slowly 6s.'}
-              </p>
-              <button
-                onClick={() => {
-                  if (groundingSec === 0) setGroundingSec(60);
-                  setGroundingRunning(!groundingRunning);
-                }}
-                className="px-4 py-1.5 rounded-lg bg-[#292A2C] border border-white/10 text-xs font-semibold text-[#F97316]"
-              >
-                {groundingRunning ? (lang === 'sl' ? 'Pavza' : 'Pause') : (lang === 'sl' ? 'Zaženi vajo' : 'Start Exercise')}
-              </button>
-            </div>
-
-            {/* Brief Prayer */}
-            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 space-y-1.5">
-              <span className="text-[11px] uppercase tracking-wider text-[#FFB347] font-semibold block">
-                {lang === 'sl' ? 'Kratka molitev' : 'Brief Prayer'}
-              </span>
-              <p className="font-sacred italic text-base leading-snug text-[#E3E2E5]">
-                &ldquo;Gospod Jezus, v tem trenutku sem šibak, a Ti si moja moč. Umiri moje misli, očisti moje srce in mi podari pogum, da zaprem ta zaslon in stopim na svetlobo. Amen.&rdquo;
-              </p>
-            </div>
-
-            {/* Personal Reason */}
-            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 space-y-1">
-              <span className="text-[11px] uppercase tracking-wider text-[#F97316] font-semibold block">
-                {lang === 'sl' ? 'Tvoj osebni razlog' : 'Your Personal Reason'}
-              </span>
-              <p className="text-sm text-[#E3E2E5]">{privacy.personalReason}</p>
-            </div>
-
-            {/* Practical Immediate Actions */}
-            <div className="p-4 rounded-xl bg-[#1F2022] border border-white/10 space-y-1.5 text-xs text-[#9CA3AF]">
-              <p className="text-[#E3E2E5] font-semibold">
-                {lang === 'sl' ? 'Konkretni naslednji koraki:' : 'Practical steps right now:'}
-              </p>
-              <p>• {lang === 'sl' ? 'Odloži telefon v drug prostor za 15 minut.' : 'Place your phone in another room for 15 minutes.'}</p>
-              <p>• {lang === 'sl' ? 'Pojdi na kratek sprehod ali spij kozarec hladne vode.' : 'Go for a short walk or drink cold water.'}</p>
-              <p>• {lang === 'sl' ? 'Pokliči ali napiši sporočilo zaupanja vrednemu prijatelju.' : 'Text or call a trusted friend.'}</p>
-            </div>
-
-            <button
+      {/* Support */}
+      <Dialog
+        open={supportOpen}
+        onClose={() => {
+          setBreathing(false);
+          setSupportOpen(false);
+        }}
+        title={L('Skušnjava ni tvoja identiteta', 'Temptation is not your identity')}
+        description={L('Danes se lahko odločiš drugače.', 'Today you can choose differently.')}
+        size="md"
+        footer={
+          <>
+            <Button
+              variant="ghost"
               onClick={() => {
-                setGroundingRunning(false);
-                setSupportVisible(false);
-                router.replace('/(tabs)' as any);
+                setBreathing(false);
+                setSupportOpen(false);
+                go('/');
               }}
-              className="w-full py-3 rounded-xl lbodi-gold-btn text-sm"
             >
-              {lang === 'sl' ? 'Nazaj na domači zaslon' : 'Return to Dashboard'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Start Date & Reason Modal */}
-      {startModalVisible && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md lbodi-card p-5 space-y-3">
-            <h3 className="text-base font-semibold text-[var(--text-main)]">
-              {lang === 'sl' ? 'Nastavi začetek in svoj namen' : 'Start Date & Personal Reason'}
-            </h3>
-            {dateError && <p className="text-xs text-red-400">{dateError}</p>}
-            <div>
-              <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                {lang === 'sl' ? 'Datum in ura začetka (YYYY-MM-DD HH:MM)' : 'Start Date & Time'}
-              </label>
-              <input
-                value={customDateStr}
-                onChange={(e) => setCustomDateStr(e.target.value)}
-                className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                {lang === 'sl' ? 'Zakaj sem začel?' : 'Why I Started'}
-              </label>
-              <textarea
-                value={personalReason}
-                onChange={(e) => setPersonalReason(e.target.value)}
-                rows={2}
-                className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-              />
-            </div>
-            <div>
-              <label className="text-[11px] text-[var(--text-muted)] block mb-1">
-                {lang === 'sl' ? 'Osebni cilj (dni)' : 'Target Days'}
-              </label>
-              <input
-                type="number"
-                value={goalDays}
-                onChange={(e) => setGoalDays(e.target.value)}
-                className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <button
-                onClick={() => setStartModalVisible(false)}
-                className="px-4 py-2 rounded-xl bg-[var(--bg-lowest)] text-xs text-[var(--text-muted)]"
-              >
-                {lang === 'sl' ? 'Prekliči' : 'Cancel'}
-              </button>
-              <button
-                onClick={handleSaveStartConfig}
-                className="px-4 py-2 rounded-xl lbodi-gold-btn text-xs"
-              >
-                {lang === 'sl' ? 'Shrani' : 'Save'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* Non-Judgmental Reset Confirmation */}
-      {resetModalVisible && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md lbodi-card p-5 space-y-3 border-t-2 border-t-red-400">
-            <h3 className="text-base font-semibold text-[var(--text-main)]">
-              {lang === 'sl' ? 'Iskren zapis padca' : 'Record Setback'}
-            </h3>
-            <p className="text-xs text-[var(--text-muted)]">
-              {lang === 'sl'
-                ? 'Tvoj pretekli napredek in najdaljši niz ostaneta shranjena. Bog te ne meri po popolnosti — zapiši, kaj se lahko naučiš, in pojdi naprej.'
-                : 'Your past progress and longest streak stay preserved. Note what you learned without shame and move forward.'}
+              {L('Na zaslon Danes', 'Go to Today')}
+            </Button>
+            <Button
+              variant="primary"
+              onClick={() => {
+                setBreathing(false);
+                setSupportOpen(false);
+              }}
+            >
+              {L('Zdržal sem', 'I held on')}
+            </Button>
+          </>
+        }
+      >
+        <div className="space-y-5">
+          <p className="scripture text-base text-fg">
+            {L(
+              '»Bog je zvest in ne bo dopustil, da bi bili preizkušani čez svoje moči, ampak bo dal s preizkušnjo tudi izhod.« — 1 Kor 10,13',
+              '“God is faithful, who will not suffer you to be tempted above that ye are able; but will with the temptation also make a way to escape.” — 1 Cor 10:13'
+            )}
+          </p>
+          <div className="rounded-lg border border-line bg-surface-2 p-4 text-center">
+            <p className="text-xs font-medium uppercase tracking-wide text-fg-3">{L('Umiri dihanje', 'Calm your breathing')}</p>
+            <p className="tabular mt-2 text-4xl font-semibold text-fg">0:{String(breathLeft).padStart(2, '0')}</p>
+            <p className="mt-1 text-sm font-medium text-accent-text" aria-live="polite">
+              {breathing ? breathPhase : breathLeft === 0 ? L('Dobro opravljeno.', 'Well done.') : L('4 s vdih · 4 s zadrži · 6 s izdih', '4s in · 4s hold · 6s out')}
             </p>
-            <textarea
-              value={resetReason}
-              onChange={(e) => setResetReason(e.target.value)}
-              rows={2}
-              placeholder={lang === 'sl' ? 'Opcijski zasebni razmislek...' : 'Optional private reflection...'}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                onClick={() => setResetModalVisible(false)}
-                className="px-4 py-2 rounded-xl bg-[var(--bg-lowest)] text-xs text-[var(--text-muted)]"
-              >
-                {lang === 'sl' ? 'Prekliči' : 'Cancel'}
-              </button>
-              <button
-                onClick={handleConfirmReset}
-                className="px-4 py-2 rounded-xl bg-red-600 text-white font-semibold text-xs"
-              >
-                {lang === 'sl' ? 'Potrdi zapis' : 'Confirm Reset'}
-              </button>
-            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              className="mt-3"
+              icon={breathing ? 'pause' : 'play'}
+              onClick={() => {
+                if (breathLeft === 0) setBreathLeft(60);
+                setBreathing((b) => !b);
+              }}
+            >
+              {breathing ? L('Premor', 'Pause') : L('Začni', 'Start')}
+            </Button>
+          </div>
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-fg-3">{L('Kratka molitev', 'A short prayer')}</p>
+            <p className="scripture mt-1.5 text-base text-fg-2">
+              {L(
+                'Gospod Jezus, v tem trenutku sem šibak, a Ti si moja moč. Umiri moje misli, očisti moje srce in mi daj pogum, da zaprem ta zaslon in stopim na svetlobo. Amen.',
+                'Lord Jesus, right now I am weak, but You are my strength. Calm my thoughts, cleanse my heart, and give me courage to close this screen and step into the light. Amen.'
+              )}
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-fg-3">{L('Tvoj razlog', 'Your reason')}</p>
+            <p className="mt-1.5 text-sm text-fg">{privacy.personalReason}</p>
+          </div>
+          <div>
+            <p className="text-xs font-medium uppercase tracking-wide text-fg-3">{L('Naredi zdaj', 'Do this now')}</p>
+            <ul className="mt-1.5 space-y-1.5 text-sm text-fg">
+              {[
+                L('Odloži telefon v drug prostor za 15 minut.', 'Put your phone in another room for 15 minutes.'),
+                L('Pojdi na kratek sprehod ali spij kozarec hladne vode.', 'Take a short walk or drink a glass of cold water.'),
+                L('Pokliči ali piši prijatelju, ki mu zaupaš.', 'Call or text a friend you trust.'),
+              ].map((x) => (
+                <li key={x} className="flex gap-2">
+                  <Icon name="check" size={15} className="mt-0.5 shrink-0 text-accent-text" />
+                  {x}
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
-      )}
-    </LBODIShell>
+      </Dialog>
+
+      {/* Setup */}
+      <Dialog
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        title={L('Začetek in namen', 'Start and purpose')}
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setSetupOpen(false)}>
+              {L('Prekliči', 'Cancel')}
+            </Button>
+            <Button variant="primary" type="submit" form="nofap-setup">
+              {L('Shrani', 'Save')}
+            </Button>
+          </>
+        }
+      >
+        <form id="nofap-setup" onSubmit={saveSetup} noValidate className="space-y-4">
+          <Input type="datetime-local" label={L('Začetek (datum in ura)', 'Start (date and time)')} value={startInput} max={toLocalInput(new Date().toISOString())} error={setupErrors.date} onChange={(e) => setStartInput(e.target.value)} />
+          <Textarea label={L('Zakaj sem začel?', 'Why did I start?')} rows={3} value={reason} onChange={(e) => setReason(e.target.value)} />
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Input type="number" inputMode="numeric" min={1} label={L('Osebni cilj (dni)', 'Personal goal (days)')} value={goalInput} error={setupErrors.goal} onChange={(e) => setGoalInput(e.target.value)} />
+            <Input label={L('Naslov', 'Title')} hint={L('Lahko nevtralen, npr. »Disciplina«', 'Can be neutral, e.g. “Discipline”')} value={titleInput} onChange={(e) => setTitleInput(e.target.value)} />
+          </div>
+        </form>
+      </Dialog>
+
+      {/* Reset */}
+      <Dialog
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        title={L('Iskren zapis padca', 'Record a setback honestly')}
+        description={L(
+          'Tvoj pretekli napredek in najdaljši niz ostaneta shranjena. Bog te ne meri po popolnosti.',
+          'Your past progress and longest streak stay saved. God does not measure you by perfection.'
+        )}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setResetOpen(false)}>
+              {L('Prekliči', 'Cancel')}
+            </Button>
+            <Button variant="danger" onClick={confirmReset}>
+              {L('Potrdi in začni znova', 'Confirm and restart')}
+            </Button>
+          </>
+        }
+      >
+        <Textarea
+          label={L('Kaj se lahko naučiš?', 'What can you learn?')}
+          optionalLabel={L('neobvezno, zasebno', 'optional, private')}
+          rows={3}
+          value={resetReason}
+          onChange={(e) => setResetReason(e.target.value)}
+        />
+      </Dialog>
+    </AppShell>
   );
 }

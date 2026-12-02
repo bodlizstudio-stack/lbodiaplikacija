@@ -1,194 +1,77 @@
 import React from 'react';
-import { useRouter } from 'expo-router';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell, CrossIcon } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
+import { IconName, ListGroup, ListRow, SectionHeading, useLang } from '../../src/ui';
 
-export default function MoreHubScreen() {
-  const router = useRouter();
+interface Item {
+  href: string;
+  icon: IconName;
+  title: string;
+  subtitle: string;
+  meta?: string;
+}
+
+export default function MoreScreen() {
   const { state } = useApp();
-  const lang = state.settings.language;
+  const { L } = useLang();
+  const unread = (state.inAppNotifications || []).filter((n) => !n.read).length;
 
-  const sections = [
+  const groups: { heading: string; items: Item[] }[] = [
     {
-      heading: lang === 'sl' ? 'Vera, hvaležnost in vizija' : 'Faith, Gratitude & Vision',
+      heading: L('Vera in notranja rast', 'Faith & inner growth'),
       items: [
-        {
-          route: '/modals/gratitude',
-          icon: 'volunteer_activism',
-          title: lang === 'sl' ? 'Hvaležnost Gospodu' : 'Gratitude to God',
-          subtitle: lang === 'sl' ? 'Vsak dan prepoznaj blagoslove, ki ti jih daje Bog.' : 'Daily Christian gratitude & prayers.',
-          featured: true,
-        },
-        {
-          route: '/modals/vision',
-          icon: 'visibility',
-          title: lang === 'sl' ? 'Moje prihodnje življenje (14-dnevna vizija)' : 'My God-Centered Vision',
-          subtitle: lang === 'sl' ? 'Tvoja krščanska življenjska vizija, idealen dan in 14-dnevni pregled.' : 'Vision pillars, ideal day & version history.',
-          featured: true,
-        },
-        {
-          route: '/modals/ai-assistant',
-          icon: 'auto_awesome',
-          title: 'LBODI AI',
-          subtitle: lang === 'sl' ? 'Vera • Disciplina • Rast — kontekstni AI spremljevalec.' : 'Private context-aware Christian companion.',
-          featured: true,
-        },
-        {
-          route: '/modals/bible',
-          icon: 'book_5',
-          title: lang === 'sl' ? 'Sveto pismo (SZ in NZ)' : 'Bible Scripture (OT & NT)',
-          subtitle: lang === 'sl' ? 'Tematski verzi, Chraska & KJV.' : 'Curated verified verses by topic.',
-        },
+        { href: '/modals/gratitude', icon: 'hand-heart', title: L('Hvaležnost', 'Gratitude'), subtitle: L('Vsak dan prepoznaj Božje blagoslove.', 'Notice God’s blessings every day.') },
+        { href: '/modals/bible', icon: 'book-marked', title: L('Sveto pismo', 'Scripture'), subtitle: L('Tematski verzi iz Stare in Nove zaveze.', 'Verses by theme from the Old and New Testament.') },
+        { href: '/modals/vision', icon: 'compass', title: L('Vizija življenja', 'Life vision'), subtitle: L('Idealen dan, stebri vizije in pregled na 14 dni.', 'Ideal day, vision pillars and 14-day review.') },
+        { href: '/modals/manifestation', icon: 'sunrise', title: L('Jutranja, popoldanska in večerna refleksija', 'Daily reflection sessions'), subtitle: L('Hvaležnost in izjave v sedanjiku.', 'Gratitude and present-tense statements.') },
+        { href: '/modals/ai-assistant', icon: 'sparkles', title: 'LBODI AI', subtitle: L('Zasebni spremljevalec, ki pozna tvoj kontekst.', 'A private companion that knows your context.') },
       ],
     },
     {
-      heading: lang === 'sl' ? 'Disciplina, zdravje in prehrana' : 'Discipline, Health & Nutrition',
+      heading: L('Disciplina in zdravje', 'Discipline & health'),
       items: [
-        {
-          route: '/modals/nofap',
-          icon: 'shield',
-          title: lang === 'sl' ? 'Disciplina in čistost' : 'Purity & Self-Control',
-          subtitle: lang === 'sl' ? 'Zasebni niz, mejniki, koledar in podpora "Potrebujem moč".' : 'Streak, calendar, and calming support.',
-        },
-        {
-          route: '/modals/nutrition',
-          icon: 'restaurant',
-          title: lang === 'sl' ? 'Prehrana in uvoz Cal AI' : 'Nutrition & Cal AI',
-          subtitle: lang === 'sl' ? 'Ročni vnos in CSV/JSON/PDF uvoz iz Cal AI.' : 'Manual logs & verified file import.',
-        },
-        {
-          route: '/modals/fitness',
-          icon: 'fitness_center',
-          title: lang === 'sl' ? 'Vadbe in dnevni check-in (30s)' : 'Fitness & Daily Check-In',
-          subtitle: lang === 'sl' ? 'Spanec, energija, razpoloženje in dnevnik treningov.' : 'Sleep, mood & workout logs.',
-        },
-        {
-          route: '/modals/past-self',
-          icon: 'videocam',
-          title: lang === 'sl' ? 'Poglej, kakšen si bil včasih' : 'Past Self Archive',
-          subtitle: lang === 'sl' ? 'Posnetki in slike iz preteklosti — spomni se prehojene poti.' : 'Videos & photos reminding you how far you came.',
-        },
+        { href: '/modals/nofap', icon: 'shield', title: state.settings.disciplinePrivacy?.customTitle || L('Disciplina in čistost', 'Purity & self-control'), subtitle: L('Niz, mejniki in podpora, ko jo potrebuješ.', 'Streak, milestones and support when you need it.') },
+        { href: '/modals/fitness', icon: 'dumbbell', title: L('Trening in počutje', 'Fitness & check-in'), subtitle: L('Dnevnik treningov, spanec, energija in razpoloženje.', 'Workout log, sleep, energy and mood.') },
+        { href: '/modals/focus', icon: 'timer', title: L('Fokus', 'Focus timer'), subtitle: L('25 ali 50 minut zbranega dela.', '25 or 50 minutes of deep work.') },
+        { href: '/modals/through-years', icon: 'history', title: L('Skozi leta', 'Through the years'), subtitle: L('Slike skozi leta in primerjava prej/potem.', 'Photos over the years and before/after compare.') },
+        { href: '/modals/past-self', icon: 'video', title: L('Moja pot', 'My journey'), subtitle: L('Posnetki in fotografije iz preteklosti.', 'Videos and photos from the past.') },
       ],
     },
     {
-      heading: lang === 'sl' ? 'Cilji, refleksija in sistem' : 'Goals, Reflection & System',
+      heading: L('Cilji in pregledi', 'Goals & reviews'),
       items: [
-        {
-          route: '/modals/goals',
-          icon: 'flag',
-          title: lang === 'sl' ? 'Osebni cilji' : 'Personal Goals',
-          subtitle: lang === 'sl' ? 'Vera, zdravje, disciplina, delo, odnosi in mejniki.' : 'Structured life goals linked to habits.',
-        },
-        {
-          route: '/modals/journal',
-          icon: 'edit_note',
-          title: lang === 'sl' ? 'Osebni in duhovni dnevnik' : 'Personal Journal',
-          subtitle: lang === 'sl' ? 'Refleksija, hvaležnost, molitev in lekcije.' : 'Searchable private reflection entries.',
-        },
-        {
-          route: '/(tabs)/calendar',
-          icon: 'calendar_today',
-          title: lang === 'sl' ? 'Koledar zgodovine navad' : 'Habit Calendar',
-          subtitle: lang === 'sl' ? '7/30/90/365-dnevni pregled in popravki.' : 'Monthly discipline history.',
-        },
-        {
-          route: '/modals/weekly-review',
-          icon: 'fact_check',
-          title: lang === 'sl' ? 'Tedenski pregled' : 'Weekly Review',
-          subtitle: lang === 'sl' ? 'Nedeljska refleksija, dosežki in naslednji koraki.' : 'Weekly telemetry & accountability.',
-        },
-        {
-          route: '/modals/yearly-review',
-          icon: 'auto_stories',
-          title: lang === 'sl' ? 'Letni pregled' : 'Yearly Reflection',
-          subtitle: lang === 'sl' ? 'Resnični povzetek leta in izvoz.' : 'Real yearly summary & export.',
-        },
-        {
-          route: '/modals/why-i-started',
-          icon: 'bolt',
-          title: lang === 'sl' ? 'Zakaj sem začel (My Why)' : 'Why I Started',
-          subtitle: lang === 'sl' ? 'Trajni opomnik tvojega najglobljega namena.' : 'Your core personal statement.',
-        },
-        {
-          route: '/modals/focus',
-          icon: 'timer',
-          title: lang === 'sl' ? 'Fokus časovnik' : 'Focus Timer',
-          subtitle: '25 / 50 min zbrano delo brez motenj.',
-        },
-        {
-          route: '/modals/notifications',
-          icon: 'notifications',
-          title: lang === 'sl' ? 'Obvestila in opomniki' : 'Notifications & Reminders',
-          subtitle: lang === 'sl' ? 'Urnik, 14-dnevni opomnik in knjižnica spodbud.' : 'Configure reminder schedules.',
-        },
-        {
-          route: '/modals/settings',
-          icon: 'tune',
-          title: lang === 'sl' ? 'Nastavitve, tema, zasebnost & varnostna kopija' : 'Settings & Privacy',
-          subtitle: lang === 'sl' ? 'Temni/svetli način, jezik, AI zasebnost, PIN in JSON.' : 'Theme, timezone, privacy & export.',
-        },
+        { href: '/modals/goals', icon: 'flag', title: L('Cilji', 'Goals'), subtitle: L('Cilji z mejniki, povezani z navadami.', 'Goals with milestones linked to habits.') },
+        { href: '/modals/journal', icon: 'notebook-pen', title: L('Dnevnik', 'Journal'), subtitle: L('Refleksija, molitev in lekcije.', 'Reflection, prayer and lessons.') },
+        { href: '/calendar', icon: 'calendar-days', title: L('Koledar navad', 'Habit calendar'), subtitle: L('Zgodovina dni in popravki za nazaj.', 'Day history and retroactive edits.') },
+        { href: '/modals/weekly-review', icon: 'clipboard-check', title: L('Tedenski pregled', 'Weekly review'), subtitle: L('Dosežki, lekcije in cilj za naslednji teden.', 'Wins, lessons and next week’s focus.') },
+        { href: '/modals/yearly-review', icon: 'history', title: L('Letni pregled', 'Year in review'), subtitle: L('Povzetek leta in izvoz.', 'Summary of the year and export.') },
+        { href: '/modals/why-i-started', icon: 'zap', title: L('Zakaj sem začel', 'Why I started'), subtitle: L('Tvoj najgloblji namen.', 'Your deepest purpose.') },
+      ],
+    },
+    {
+      heading: L('Aplikacija', 'App'),
+      items: [
+        { href: '/modals/notifications', icon: 'bell', title: L('Obvestila in opomniki', 'Notifications & reminders'), subtitle: L('Urnik opomnikov in prejeta obvestila.', 'Reminder schedule and inbox.'), meta: unread ? L(`${unread} novih`, `${unread} new`) : undefined },
+        { href: '/modals/settings', icon: 'settings', title: L('Nastavitve', 'Settings'), subtitle: L('Tema, jezik, zasebnost, PIN in varnostna kopija.', 'Theme, language, privacy, PIN and backup.') },
       ],
     },
   ];
 
   return (
-    <LBODIShell>
-      <section className="lbodi-card thermal-top-edge p-4 sm:p-5 space-y-1.5">
-        <div className="flex items-center gap-2 text-[var(--accent-gold)]">
-          <CrossIcon size={14} />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">
-            LBODI 2.0
-          </span>
-        </div>
-        <h1 className="font-sacred text-3xl font-semibold text-[var(--text-main)]">
-          {lang === 'sl' ? 'Vsa orodja in moduli' : 'All Modules & Tools'}
-        </h1>
-        <p className="text-xs text-[var(--text-muted)]">
-          {lang === 'sl'
-            ? 'Postani to, za kar te je Bog ustvaril.'
-            : 'Become who God created you to be.'}
-        </p>
-      </section>
-
-      {sections.map((sec) => (
-        <section key={sec.heading} className="space-y-2">
-          <h2 className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-gold)] px-1">
-            {sec.heading}
-          </h2>
-          <div className="space-y-2">
-            {sec.items.map((item) => (
-              <div
-                key={item.route}
-                onClick={() =>
-                  item.route.startsWith('/(tabs)')
-                    ? router.replace(item.route as any)
-                    : router.push(item.route as any)
-                }
-                className={`lbodi-card p-3.5 cursor-pointer flex items-center justify-between gap-3 hover:border-[var(--border-gold)] transition-colors ${
-                  item.featured ? 'border-l-2 border-l-[var(--accent-gold)]' : ''
-                }`}
-              >
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent-gold)] flex-shrink-0">
-                    <span className="material-symbols-outlined">{item.icon}</span>
-                  </div>
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-[var(--text-main)] truncate">
-                      {item.title}
-                    </h3>
-                    <p className="text-xs text-[var(--text-muted)] line-clamp-1">
-                      {item.subtitle}
-                    </p>
-                  </div>
-                </div>
-                <span className="material-symbols-outlined text-lg text-[var(--accent-gold)] flex-shrink-0">
-                  chevron_right
-                </span>
-              </div>
+    <AppShell title={L('Več', 'More')} description={L('Vsa orodja na enem mestu.', 'All your tools in one place.')}>
+      {groups.map((g) => (
+        <section key={g.heading} className="space-y-2.5">
+          <SectionHeading title={g.heading} />
+          <ListGroup>
+            {g.items.map((it) => (
+              <ListRow key={it.href} href={it.href} icon={it.icon} title={it.title} subtitle={it.subtitle} meta={it.meta} />
             ))}
-          </div>
+          </ListGroup>
         </section>
       ))}
-    </LBODIShell>
+      <p className="pt-2 text-center font-serif text-sm italic text-fg-3">
+        {L('»Postani to, za kar te je Bog ustvaril.«', '“Become who God created you to be.”')}
+      </p>
+    </AppShell>
   );
 }

@@ -3,6 +3,8 @@ import { AIPrivacySettings } from '../types';
 import { DEFAULT_AI_PRIVACY, EXTENDED_BIBLE_VERSES } from '../data/faithData';
 import { calculateNoFapStreak, getLjubljanaDateString } from '../utils/dateUtils';
 
+const NUTRITION_SHARING_ENABLED = false;
+
 export interface AuthorizedAIContextPayload {
   sharedCategories: string[];
   todayDate: string;
@@ -116,7 +118,8 @@ export function buildAuthorizedAIContext(
     };
   }
 
-  if (privacy.allowNutrition) {
+  // Nutrition tracking was removed from the app; stored entries are kept but never shared.
+  if (NUTRITION_SHARING_ENABLED && privacy.allowNutrition) {
     payload.sharedCategories.push('nutrition');
     const cutoffMs = Date.now() - 7 * 86400000;
     const entries = Object.values(state.nutritionEntries || {}).filter(

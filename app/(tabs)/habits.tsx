@@ -1,33 +1,37 @@
 import React, { useMemo, useState } from 'react';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
+import {
+  HABIT_CATEGORIES,
+  HABIT_PRIORITIES,
+  HabitCheckRow,
+  categoryMeta,
+  isGymRecord,
+} from '../../src/components/HabitCheckRow';
 import { HABIT_TEMPLATES, HabitTemplate } from '../../src/data/faithData';
 import { calculateHabitStreak } from '../../src/utils/dateUtils';
+import { Habit, HabitCategory, HabitPriority, HabitRepeatType } from '../../src/types';
 import {
-  Habit,
-  HabitCategory,
-  HabitPriority,
-  HabitRepeatType,
-} from '../../src/types';
-
-const CATEGORIES: { value: HabitCategory; labelSl: string; labelEn: string; icon: string }[] = [
-  { value: 'fitness', labelSl: 'Fitnes', labelEn: 'Fitness', icon: 'fitness_center' },
-  { value: 'nutrition', labelSl: 'Prehrana', labelEn: 'Nutrition', icon: 'restaurant' },
-  { value: 'faith', labelSl: 'Vera', labelEn: 'Faith', icon: 'menu_book' },
-  { value: 'mindset', labelSl: 'Misli', labelEn: 'Mindset', icon: 'auto_awesome' },
-  { value: 'study', labelSl: 'Študij', labelEn: 'Study', icon: 'school' },
-  { value: 'work', labelSl: 'Projekti', labelEn: 'Work', icon: 'terminal' },
-  { value: 'recovery', labelSl: 'Spanec', labelEn: 'Recovery', icon: 'bedtime' },
-  { value: 'discipline', labelSl: 'Disciplina', labelEn: 'Discipline', icon: 'shield' },
-];
-
-const PRIORITIES: { value: HabitPriority; labelSl: string; labelEn: string }[] = [
-  { value: 'critical', labelSl: 'Ključna', labelEn: 'Critical' },
-  { value: 'high', labelSl: 'Visoka', labelEn: 'High' },
-  { value: 'medium', labelSl: 'Srednja', labelEn: 'Medium' },
-  { value: 'low', labelSl: 'Nizka', labelEn: 'Low' },
-];
+  Badge,
+  Button,
+  Card,
+  ChipGroup,
+  Dialog,
+  EmptyState,
+  Icon,
+  Input,
+  ProgressBar,
+  SectionHeading,
+  Segmented,
+  Textarea,
+  cx,
+  habitDisplayTitle,
+  useConfirm,
+  useGo,
+  useLang,
+  useToast,
+} from '../../src/ui';
 
 const WEEKDAYS = [
   { day: 1, sl: 'Pon', en: 'Mon' },
@@ -39,12 +43,42 @@ const WEEKDAYS = [
   { day: 0, sl: 'Ned', en: 'Sun' },
 ];
 
+type Tab = 'today' | 'manage' | 'templates';
+
+interface FormState {
+  id?: string;
+  title: string;
+  description: string;
+  category: HabitCategory;
+  priority: HabitPriority;
+  repeatType: HabitRepeatType;
+  repeatDays: number[];
+  reminderTime: string;
+  targetValue: string;
+  unit: string;
+}
+
+const EMPTY_FORM: FormState = {
+  title: '',
+  description: '',
+  category: 'discipline',
+  priority: 'high',
+  repeatType: 'daily',
+  repeatDays: [1, 2, 3, 4, 5, 6, 0],
+  reminderTime: '',
+  targetValue: '',
+  unit: '',
+};
+
 export default function HabitsScreen() {
-  const router = useRouter();
+  const go = useGo();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const { lang, L } = useLang();
+  const params = useLocalSearchParams<{ tab?: string }>();
   const {
     state,
     todayDateStr,
-    tr,
     toggleHabitCompletion,
     toggleGymRestDay,
     getGymRestDaysUsedThisWeek,
@@ -54,127 +88,121 @@ export default function HabitsScreen() {
     updateDailySummaryNotes,
   } = useApp();
 
-  const lang = state.settings.language;
-  const [subTab, setSubTab] = useState<'today' | 'manage' | 'templates'>('today');
-  const [restAlertMsg, setRestAlertMsg] = useState<string | null>(null);
-  const gymRestUsedThisWeek = getGymRestDaysUsedThisWeek(todayDateStr);
-
-  // Modal editor
-  const [modalVisible, setModalVisible] = useState(false);
-  const [editingHabitId, setEditingHabitId] = useState<string | undefined>(undefined);
-  const [title, setTitle] = useState('');
-  const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<HabitCategory>('discipline');
-  const [priority, setPriority] = useState<HabitPriority>('high');
-  const [repeatType, setRepeatType] = useState<HabitRepeatType>('daily');
-  const [repeatDays, setRepeatDays] = useState<number[]>([1, 2, 3, 4, 5, 6, 0]);
-  const [reminderTime, setReminderTime] = useState('');
-  const [targetValue, setTargetValue] = useState('');
-  const [unit, setUnit] = useState('');
-  const [formError, setFormError] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [tab, setTab] = useState<Tab>(
+    params.tab === 'manage' || params.tab === 'templates' ? (params.tab as Tab) : 'today'
+  );
+  const restUsed = getGymRestDaysUsedThisWeek(todayDateStr);
 
   const todayRecords = useMemo(
     () => state.dailyHabitRecords.filter((r) => r.date === todayDateStr),
     [state.dailyHabitRecords, todayDateStr]
   );
-  const activeRecords = todayRecords.filter((r) => !r.completed);
-  const completedRecords = todayRecords.filter((r) => r.completed);
+  const open = todayRecords.filter((r) => !r.completed);
+  const done = todayRecords.filter((r) => r.completed);
+  const notes = state.dailySummaries[todayDateStr]?.notes || '';
 
-  const todaySummary = state.dailySummaries[todayDateStr] || {
-    date: todayDateStr,
-    scheduledCount: todayRecords.length,
-    completedCount: completedRecords.length,
-    completionPct: 0,
-    disciplineScore: 0,
-    notes: '',
-    updatedAt: '',
-  };
+  const analytics = useMemo(
+    () =>
+      state.habits
+        .filter((h) => !h.isArchived)
+        .map((h) => {
+          const recs = state.dailyHabitRecords.filter((r) => r.habitId === h.id);
+          const completed = recs.filter((r) => r.completed).length;
+          const pct = recs.length > 0 ? Math.round((completed / recs.length) * 100) : 0;
+          return { habit: h, pct, total: recs.length, ...calculateHabitStreak(h, state.dailyHabitRecords, todayDateStr) };
+        }),
+    [state.habits, state.dailyHabitRecords, todayDateStr]
+  );
 
-  // Real Habit Analytics (best performing & needing attention)
-  const habitAnalytics = useMemo(() => {
-    return state.habits
-      .filter((h) => !h.isArchived)
-      .map((h) => {
-        const recs = state.dailyHabitRecords.filter((r) => r.habitId === h.id);
-        const done = recs.filter((r) => r.completed).length;
-        const pct = recs.length > 0 ? Math.round((done / recs.length) * 100) : 0;
-        const streaks = calculateHabitStreak(h, state.dailyHabitRecords, todayDateStr);
-        return { habit: h, done, total: recs.length, pct, ...streaks };
-      });
-  }, [state.habits, state.dailyHabitRecords, todayDateStr]);
-
-  const handleGymRestClick = async (e: React.MouseEvent, habitId: string) => {
-    e.stopPropagation();
+  const handleRest = async (habitId: string) => {
     const res = await toggleGymRestDay(todayDateStr, habitId);
-    if (!res.ok) {
-      setRestAlertMsg(
-        lang === 'sl'
-          ? 'Največ 2 dni počitka na teden sta že porabljena (2/2).'
-          : 'Maximum 2 rest days in one week already used (2/2).'
-      );
-      setTimeout(() => setRestAlertMsg(null), 4500);
-    } else {
-      setRestAlertMsg(null);
-    }
+    if (!res.ok) toast.error(L('Ta teden sta oba dneva počitka že porabljena (2/2).', 'Both rest days are already used this week (2/2).'));
   };
 
-  const openNewHabitModal = () => {
-    setEditingHabitId(undefined);
-    setTitle('');
-    setDescription('');
-    setCategory('discipline');
-    setPriority('high');
-    setRepeatType('daily');
-    setRepeatDays([1, 2, 3, 4, 5, 6, 0]);
-    setReminderTime('');
-    setTargetValue('');
-    setUnit('');
-    setFormError('');
-    setModalVisible(true);
+  /* --------------------------------- Editor --------------------------------- */
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [form, setForm] = useState<FormState>(EMPTY_FORM);
+  const [errors, setErrors] = useState<{ title?: string; days?: string; target?: string }>({});
+  const [saving, setSaving] = useState(false);
+  const set = <K extends keyof FormState>(k: K, v: FormState[K]) => setForm((f) => ({ ...f, [k]: v }));
+
+  const openNew = () => {
+    setForm(EMPTY_FORM);
+    setErrors({});
+    setEditorOpen(true);
   };
 
-  const openEditHabitModal = (habit: Habit) => {
-    setEditingHabitId(habit.id);
-    setTitle(habit.title);
-    setDescription(habit.description);
-    setCategory(habit.category);
-    setPriority(habit.priority);
-    setRepeatType(habit.repeatType);
-    setRepeatDays(habit.repeatDays || [1, 2, 3, 4, 5, 6, 0]);
-    setReminderTime(habit.reminderTime || '');
-    setTargetValue(habit.targetValue ? String(habit.targetValue) : '');
-    setUnit(habit.unit || '');
-    setFormError('');
-    setModalVisible(true);
-  };
-
-  const handleSaveHabit = async () => {
-    if (!title.trim()) {
-      setFormError(lang === 'sl' ? 'Vnesi naziv navade.' : 'Enter a habit name.');
-      return;
-    }
-    await saveHabit({
-      id: editingHabitId,
-      title: title.trim(),
-      description: description.trim(),
-      category,
-      icon: 'checkbox',
-      priority,
-      color: '#F97316',
-      repeatType,
-      repeatDays: repeatType === 'weekdays' ? repeatDays : [0, 1, 2, 3, 4, 5, 6],
-      targetDate: repeatType === 'one_time' ? todayDateStr : undefined,
-      reminderTime: reminderTime.trim() || undefined,
-      targetValue: targetValue ? parseFloat(targetValue) : undefined,
-      unit: unit.trim() || undefined,
-      isPaused: false,
-      isArchived: false,
+  const openEdit = (h: Habit) => {
+    setForm({
+      id: h.id,
+      title: h.title,
+      description: h.description,
+      category: h.category,
+      priority: h.priority,
+      repeatType: h.repeatType,
+      repeatDays: h.repeatDays?.length ? h.repeatDays : [1, 2, 3, 4, 5, 6, 0],
+      reminderTime: h.reminderTime || '',
+      targetValue: h.targetValue ? String(h.targetValue) : '',
+      unit: h.unit || '',
     });
-    setModalVisible(false);
+    setErrors({});
+    setEditorOpen(true);
   };
 
-  const handleAddTemplate = async (tpl: HabitTemplate) => {
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const next: typeof errors = {};
+    if (!form.title.trim()) next.title = L('Vnesi ime navade.', 'Enter a habit name.');
+    if (form.repeatType === 'weekdays' && form.repeatDays.length === 0) next.days = L('Izberi vsaj en dan.', 'Pick at least one day.');
+    if (form.targetValue && !(parseFloat(form.targetValue) > 0)) next.target = L('Cilj mora biti pozitivno število.', 'Target must be a positive number.');
+    setErrors(next);
+    if (Object.keys(next).length) return;
+
+    setSaving(true);
+    try {
+      const existing = form.id ? state.habits.find((h) => h.id === form.id) : undefined;
+      await saveHabit({
+        id: form.id,
+        title: form.title.trim(),
+        description: form.description.trim(),
+        category: form.category,
+        icon: existing?.icon || 'checkbox',
+        priority: form.priority,
+        color: existing?.color || '#F97316',
+        repeatType: form.repeatType,
+        repeatDays: form.repeatType === 'weekdays' ? form.repeatDays : [0, 1, 2, 3, 4, 5, 6],
+        targetDate: form.repeatType === 'one_time' ? existing?.targetDate || todayDateStr : undefined,
+        reminderTime: form.reminderTime.trim() || undefined,
+        targetValue: form.targetValue ? parseFloat(form.targetValue) : undefined,
+        unit: form.unit.trim() || undefined,
+        isPaused: existing?.isPaused ?? false,
+        isArchived: false,
+      });
+      setEditorOpen(false);
+      toast.success(form.id ? L('Navada je posodobljena.', 'Habit updated.') : L('Navada je dodana.', 'Habit added.'));
+    } catch {
+      toast.error(L('Shranjevanje ni uspelo. Poskusi znova.', 'Could not save. Please try again.'));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async (h: Habit) => {
+    const ok = await confirm({
+      title: L('Izbrišem navado?', 'Delete habit?'),
+      description: L(
+        `»${habitDisplayTitle(h.title, lang)}« bo odstranjena. Pretekli zapisi ostanejo v zgodovini.`,
+        `“${habitDisplayTitle(h.title, lang)}” will be removed. Past records stay in your history.`
+      ),
+      confirmLabel: L('Izbriši', 'Delete'),
+      tone: 'danger',
+    });
+    if (!ok) return;
+    await deleteHabit(h.id);
+    toast.success(L('Navada je izbrisana.', 'Habit deleted.'));
+  };
+
+  const addTemplate = async (tpl: HabitTemplate) => {
     await saveHabit({
       title: `${tpl.titleSl} / ${tpl.titleEn}`,
       description: lang === 'sl' ? tpl.descriptionSl : tpl.descriptionEn,
@@ -189,385 +217,321 @@ export default function HabitsScreen() {
       isPaused: false,
       isArchived: false,
     });
-    setSubTab('today');
+    toast.success(L(`Dodano: ${tpl.titleSl}`, `Added: ${tpl.titleEn}`));
   };
 
+  const existingTitles = useMemo(() => new Set(state.habits.map((h) => h.title.toLowerCase())), [state.habits]);
+
   return (
-    <LBODIShell>
-      <section className="lbodi-card thermal-top-edge p-4 sm:p-5 space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <div>
-            <span className="text-[11px] font-semibold uppercase tracking-widest text-[var(--accent-gold)]">
-              {lang === 'sl' ? 'Dnevne navade in ritem' : 'Daily Habits & Consistency'}
-            </span>
-            <h1 className="font-sacred text-3xl font-semibold text-[var(--text-main)]">
-              {lang === 'sl' ? 'Moje navade' : 'My Habits'}
-            </h1>
-          </div>
-          <div className="flex gap-1.5">
-            <button
-              onClick={() => router.replace('/(tabs)/calendar' as any)}
-              className="px-2.5 py-2 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)]"
-              title="Koledar navad"
-            >
-              <span className="material-symbols-outlined text-base text-[var(--accent-gold)]">
-                calendar_month
-              </span>
-            </button>
-            <button
-              onClick={openNewHabitModal}
-              className="px-3 py-2 rounded-xl lbodi-gold-btn text-xs flex items-center gap-1"
-            >
-              <span className="material-symbols-outlined text-base">add</span>
-              <span>{lang === 'sl' ? 'Nova' : 'New'}</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-3 gap-1.5">
-          {[
-            { id: 'today', label: `${lang === 'sl' ? 'Danes' : 'Today'} (${todaySummary.completedCount}/${todaySummary.scheduledCount})` },
-            { id: 'manage', label: `${lang === 'sl' ? 'Analitika' : 'Manage'} (${state.habits.length})` },
-            { id: 'templates', label: lang === 'sl' ? 'Predloge (12)' : 'Templates' },
-          ].map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setSubTab(t.id as any)}
-              className={`py-2 rounded-xl text-[11px] font-semibold border ${
-                subTab === t.id
-                  ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                  : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {subTab === 'today' && (
+    <AppShell
+      title={L('Navade', 'Habits')}
+      description={L('Vsakodnevni ritem, ki te vodi k cilju.', 'The daily rhythm that moves you forward.')}
+      actions={
         <>
-          {/* Weekly Gym Rest Status */}
-          <section className="lbodi-card p-3.5 flex items-center justify-between gap-2 text-xs">
-            <div className="flex items-center gap-2">
-              <span className="material-symbols-outlined text-[var(--accent-olive)]">bedtime</span>
-              <span className="text-[var(--text-main)] font-medium">
-                {lang === 'sl'
-                  ? `Fitnes počitek ta teden: ${gymRestUsedThisWeek}/2 (največ 2)`
-                  : `Gym rest days this week: ${gymRestUsedThisWeek}/2`}
-              </span>
-            </div>
-            <div className="flex gap-1">
-              {[0, 1].map((s) => (
-                <span
-                  key={s}
-                  className={`w-2.5 h-2.5 rounded-full ${
-                    s < gymRestUsedThisWeek ? 'bg-[var(--accent-olive)]' : 'bg-[var(--border-subtle)]'
-                  }`}
-                />
-              ))}
-            </div>
-          </section>
-
-          {restAlertMsg && (
-            <div className="p-2.5 rounded-xl bg-red-900/25 border border-red-400/40 text-red-300 text-xs">
-              {restAlertMsg}
-            </div>
-          )}
-
-          {/* Pending */}
-          <section className="lbodi-card p-4 space-y-2.5">
-            <div className="flex justify-between items-center text-xs">
-              <span className="font-semibold uppercase tracking-wider text-[var(--accent-gold)]">
-                {tr('activeMission')}
-              </span>
-              <span className="text-[var(--text-muted)]">{activeRecords.length} odprtih</span>
-            </div>
-
-            {activeRecords.length === 0 ? (
-              <div className="p-4 rounded-xl bg-[var(--bg-lowest)] text-center text-xs text-[var(--text-main)]">
-                Vse načrtovane navade za danes so opravljene. Hvala Bogu za zvesto vztrajnost.
-              </div>
-            ) : (
-              activeRecords.map((rec) => {
-                const isGymHabit =
-                  rec.habitId === 'habit-gym' ||
-                  rec.habitCategorySnapshot === 'fitness' ||
-                  rec.habitTitleSnapshot.toLowerCase().includes('gym') ||
-                  rec.habitTitleSnapshot.toLowerCase().includes('fitnes');
-                return (
-                  <div
-                    key={rec.id}
-                    className="rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] overflow-hidden"
-                  >
-                    <div
-                      onClick={() => toggleHabitCompletion(todayDateStr, rec.habitId)}
-                      className="flex items-center justify-between p-3 cursor-pointer"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-6 h-6 rounded-lg border border-[var(--border-gold)] flex-shrink-0" />
-                        <div className="min-w-0">
-                          <p className="text-sm font-medium text-[var(--text-main)] truncate">
-                            {rec.habitTitleSnapshot}
-                          </p>
-                          <span className="text-[10px] uppercase text-[var(--text-muted)]">
-                            {rec.habitCategorySnapshot}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                    {isGymHabit && (
-                      <div className="px-3 py-2 border-t border-[var(--border-subtle)] flex justify-between items-center text-[11px]">
-                        <span className="text-[var(--text-muted)]">
-                          Počitek: {gymRestUsedThisWeek}/2
-                        </span>
-                        <button
-                          onClick={(e) => handleGymRestClick(e, rec.habitId)}
-                          className="px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[var(--accent-gold)]"
-                        >
-                          Danes sem imel počitek
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })
-            )}
-          </section>
-
-          {/* Completed */}
-          <section className="lbodi-card p-4 space-y-2.5">
-            <div className="flex justify-between items-center text-xs">
-              <span className="font-semibold uppercase tracking-wider text-[var(--accent-olive)]">
-                {tr('completedMission')}
-              </span>
-              <span className="text-[var(--text-muted)]">{completedRecords.length}</span>
-            </div>
-            {completedRecords.map((rec) => {
-              const isRest = Boolean(rec.isRestDay || rec.notes === 'GYM_REST_DAY');
-              return (
-                <div
-                  key={rec.id}
-                  onClick={() => toggleHabitCompletion(todayDateStr, rec.habitId)}
-                  className="p-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] flex items-center gap-3 cursor-pointer"
-                >
-                  <div
-                    className={`w-6 h-6 rounded-lg flex items-center justify-center flex-shrink-0 ${
-                      isRest ? 'bg-[var(--accent-olive)] text-white' : 'bg-[var(--accent-gold)] text-[#0B1220]'
-                    }`}
-                  >
-                    <span className="material-symbols-outlined text-sm font-bold">
-                      {isRest ? 'bedtime' : 'check'}
-                    </span>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm line-through text-[var(--text-muted)] truncate">
-                      {rec.habitTitleSnapshot}
-                    </p>
-                    {isRest && (
-                      <span className="text-[10px] text-[var(--accent-olive)]">
-                        Počitek zabeležen (klikni za preklic)
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })}
-          </section>
-
-          {/* Daily Notes */}
-          <section className="lbodi-card p-4 space-y-2">
-            <label className="text-xs font-semibold text-[var(--text-main)] block">
-              {tr('dailyNotesTitle')}
-            </label>
-            <textarea
-              value={todaySummary.notes}
-              onChange={(e) => updateDailySummaryNotes(todayDateStr, e.target.value)}
-              placeholder={tr('dailyNotesPlaceholder')}
-              rows={2}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-            />
-          </section>
+          <Button variant="outline" icon="calendar-days" onClick={() => go('/calendar')}>
+            {L('Koledar', 'Calendar')}
+          </Button>
+          <Button variant="primary" icon="plus" onClick={openNew}>
+            {L('Nova navada', 'New habit')}
+          </Button>
         </>
-      )}
+      }
+    >
+      <Segmented
+        label={L('Pogled navad', 'Habits view')}
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'today', label: L('Danes', 'Today'), count: todayRecords.length },
+          { value: 'manage', label: L('Vse navade', 'All habits'), count: analytics.length },
+          { value: 'templates', label: L('Predloge', 'Templates') },
+        ]}
+      />
 
-      {subTab === 'manage' && (
-        <section className="space-y-2.5">
-          {habitAnalytics.map(({ habit: h, pct, current, longest }) => (
-            <div key={h.id} className="lbodi-card p-4 space-y-2">
-              <div className="flex justify-between items-start gap-2">
-                <div className="min-w-0">
-                  <h4 className="text-sm font-semibold text-[var(--text-main)] truncate">
-                    {h.title}
-                  </h4>
-                  <p className="text-[11px] text-[var(--text-muted)]">
-                    Niz: {current} dni (najdaljši {longest}) • Konsistenca: {pct}%
-                  </p>
-                </div>
-                <div className="flex gap-1.5 flex-shrink-0">
-                  <button onClick={() => openEditHabitModal(h)} className="text-[var(--accent-gold)]">
-                    <span className="material-symbols-outlined text-base">edit</span>
-                  </button>
-                  <button onClick={() => togglePauseHabit(h.id)} className="text-[var(--accent-olive)]">
-                    <span className="material-symbols-outlined text-base">
-                      {h.isPaused ? 'play_arrow' : 'pause'}
-                    </span>
-                  </button>
-                  <button onClick={() => setConfirmDeleteId(h.id)} className="text-red-400">
-                    <span className="material-symbols-outlined text-base">delete</span>
-                  </button>
-                </div>
-              </div>
-              {confirmDeleteId === h.id && (
-                <div className="flex justify-end gap-2 pt-2 border-t border-[var(--border-subtle)]">
-                  <button
-                    onClick={async () => {
-                      await deleteHabit(h.id);
-                      setConfirmDeleteId(null);
-                    }}
-                    className="px-3 py-1 rounded-lg bg-red-600 text-white text-xs font-semibold"
-                  >
-                    Izbriši
-                  </button>
-                  <button
-                    onClick={() => setConfirmDeleteId(null)}
-                    className="px-3 py-1 rounded-lg bg-[var(--bg-lowest)] text-xs text-[var(--text-muted)]"
-                  >
-                    Prekliči
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
-
-      {subTab === 'templates' && (
-        <section className="space-y-2">
-          <p className="text-xs text-[var(--text-muted)] px-1">
-            Neobvezni predlogi krščanskih in življenjskih navad — z enim dotikom jih dodaš med svoje navade:
-          </p>
-          {HABIT_TEMPLATES.map((tpl) => (
-            <div key={tpl.id} className="lbodi-card p-3.5 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <h4 className="text-sm font-semibold text-[var(--text-main)]">
-                  {lang === 'sl' ? tpl.titleSl : tpl.titleEn}
-                </h4>
-                <p className="text-xs text-[var(--text-muted)]">
-                  {lang === 'sl' ? tpl.descriptionSl : tpl.descriptionEn}
+      {tab === 'today' && (
+        <div className="space-y-6">
+          <Card padded={false}>
+            <div className="flex items-center justify-between gap-3 px-4 pt-4 sm:px-5">
+              <div>
+                <h2 className="text-section">{L('Za opraviti', 'To do')}</h2>
+                <p className="text-sm text-fg-2">
+                  {L(`${done.length} od ${todayRecords.length} opravljenih`, `${done.length} of ${todayRecords.length} done`)}
                 </p>
               </div>
-              <button
-                onClick={() => handleAddTemplate(tpl)}
-                className="px-3 py-1.5 rounded-xl lbodi-gold-btn text-xs flex-shrink-0"
-              >
-                + Dodaj
-              </button>
+              <Badge icon="bed-double">{L(`Počitek ${restUsed}/2`, `Rest ${restUsed}/2`)}</Badge>
             </div>
-          ))}
+            <ProgressBar
+              className="mx-4 mt-3 w-auto sm:mx-5"
+              value={todayRecords.length ? (done.length / todayRecords.length) * 100 : 0}
+              label={L('Napredek danes', 'Progress today')}
+            />
+            <div className="p-1.5 pt-2">
+              {todayRecords.length === 0 ? (
+                <EmptyState
+                  compact
+                  icon="list-checks"
+                  title={L('Za danes ni navad', 'No habits today')}
+                  description={L('Dodaj svojo prvo navado ali izberi predlogo.', 'Add your first habit or choose a template.')}
+                  action={
+                    <Button size="sm" variant="outline" onClick={() => setTab('templates')}>
+                      {L('Poglej predloge', 'Browse templates')}
+                    </Button>
+                  }
+                />
+              ) : open.length === 0 ? (
+                <div className="flex items-center gap-2 px-3 py-3 text-sm text-success">
+                  <Icon name="circle-check" size={16} />
+                  {L('Vse načrtovano za danes je opravljeno. Hvala Bogu za zvestobo.', 'Everything planned today is done. Thank God for faithfulness.')}
+                </div>
+              ) : (
+                open.map((rec) => (
+                  <HabitCheckRow
+                    key={rec.id}
+                    record={rec}
+                    lang={lang}
+                    onToggle={() => toggleHabitCompletion(todayDateStr, rec.habitId)}
+                    rest={isGymRecord(rec) ? { used: restUsed, onToggle: () => handleRest(rec.habitId) } : undefined}
+                  />
+                ))
+              )}
+            </div>
+            {done.length > 0 ? (
+              <div className="border-t border-line p-1.5">
+                <p className="px-3 pb-1 pt-2 text-xs font-medium text-fg-3">{L('Opravljeno', 'Completed')}</p>
+                {done.map((rec) => (
+                  <HabitCheckRow
+                    key={rec.id}
+                    record={rec}
+                    lang={lang}
+                    onToggle={() => toggleHabitCompletion(todayDateStr, rec.habitId)}
+                    rest={isGymRecord(rec) ? { used: restUsed, onToggle: () => handleRest(rec.habitId) } : undefined}
+                  />
+                ))}
+              </div>
+            ) : null}
+          </Card>
+
+          <Card>
+            <Textarea
+              label={L('Zapiski dneva', 'Notes for today')}
+              hint={L('Shrani se samodejno.', 'Saves automatically.')}
+              rows={3}
+              value={notes}
+              onChange={(e) => updateDailySummaryNotes(todayDateStr, e.target.value)}
+              placeholder={L('Kaj je danes vplivalo na tvojo disciplino?', 'What affected your discipline today?')}
+            />
+          </Card>
+        </div>
+      )}
+
+      {tab === 'manage' && (
+        <section>
+          {analytics.length === 0 ? (
+            <Card>
+              <EmptyState
+                icon="list-checks"
+                title={L('Še nimaš navad', 'No habits yet')}
+                action={
+                  <Button variant="primary" size="sm" icon="plus" onClick={openNew}>
+                    {L('Nova navada', 'New habit')}
+                  </Button>
+                }
+              />
+            </Card>
+          ) : (
+            <ul className="card divide-y divide-line overflow-hidden">
+              {analytics.map(({ habit: h, pct, current, longest, total }) => {
+                const cat = categoryMeta(h.category);
+                return (
+                  <li key={h.id} className={cx('flex items-center gap-3 px-4 py-3.5', h.isPaused && 'opacity-60')}>
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-fg-2">
+                      <Icon name={cat.icon} size={16} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <p className="truncate text-sm font-medium">{habitDisplayTitle(h.title, lang)}</p>
+                        {h.isPaused ? <Badge>{L('Ustavljena', 'Paused')}</Badge> : null}
+                      </div>
+                      <p className="tabular mt-0.5 text-xs text-fg-2">
+                        {total > 0
+                          ? L(`Niz ${current} d · najdaljši ${longest} d · ${pct} % uspešnost`, `Streak ${current}d · best ${longest}d · ${pct}% success`)
+                          : L('Še brez zgodovine', 'No history yet')}
+                        {h.repeatType === 'weekdays'
+                          ? ` · ${WEEKDAYS.filter((w) => h.repeatDays.includes(w.day))
+                              .map((w) => (lang === 'sl' ? w.sl : w.en))
+                              .join(', ')}`
+                          : ''}
+                      </p>
+                    </div>
+                    <div className="flex shrink-0">
+                      <Button size="sm" variant="ghost" iconOnly icon="pencil" aria-label={L('Uredi', 'Edit')} onClick={() => openEdit(h)} />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        icon={h.isPaused ? 'play' : 'pause'}
+                        aria-label={h.isPaused ? L('Nadaljuj', 'Resume') : L('Začasno ustavi', 'Pause')}
+                        onClick={() => togglePauseHabit(h.id)}
+                      />
+                      <Button size="sm" variant="danger-ghost" iconOnly icon="trash-2" aria-label={L('Izbriši', 'Delete')} onClick={() => remove(h)} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </section>
       )}
 
-      {/* Habit Editor Modal */}
-      {modalVisible && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md lbodi-card p-5 space-y-3 max-h-[90vh] overflow-y-auto">
-            <div className="flex justify-between items-center">
-              <h3 className="text-base font-semibold text-[var(--text-main)]">
-                {editingHabitId ? tr('edit') : tr('newHabitBtn')}
-              </h3>
-              <button onClick={() => setModalVisible(false)}>
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-            {formError && <p className="text-xs text-red-400">{formError}</p>}
-            <input
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder={tr('habitTitleLabel')}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-            />
-            <input
-              value={description}
-              onChange={(e) => setDescription(e.target.value)}
-              placeholder={tr('habitDescLabel')}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-            />
-            <div className="grid grid-cols-4 gap-1.5">
-              {CATEGORIES.map((c) => (
-                <button
-                  key={c.value}
-                  onClick={() => setCategory(c.value)}
-                  className={`p-1.5 rounded-lg text-[11px] border ${
-                    category === c.value
-                      ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent font-semibold'
-                      : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {lang === 'sl' ? c.labelSl : c.labelEn}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-4 gap-1.5">
-              {PRIORITIES.map((p) => (
-                <button
-                  key={p.value}
-                  onClick={() => setPriority(p.value)}
-                  className={`p-1.5 rounded-lg text-[11px] border ${
-                    priority === p.value
-                      ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent font-semibold'
-                      : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {lang === 'sl' ? p.labelSl : p.labelEn}
-                </button>
-              ))}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-              {(['daily', 'weekdays', 'one_time'] as const).map((rt) => (
-                <button
-                  key={rt}
-                  onClick={() => setRepeatType(rt)}
-                  className={`p-1.5 rounded-lg text-[11px] border ${
-                    repeatType === rt
-                      ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent font-semibold'
-                      : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {rt === 'daily' ? 'Vsak dan' : rt === 'weekdays' ? 'Dnevi' : 'Danes'}
-                </button>
-              ))}
-            </div>
-            {repeatType === 'weekdays' && (
-              <div className="grid grid-cols-7 gap-1">
-                {WEEKDAYS.map((w) => {
-                  const sel = repeatDays.includes(w.day);
-                  return (
-                    <button
-                      key={w.day}
-                      onClick={() =>
-                        setRepeatDays((prev) =>
-                          prev.includes(w.day) ? prev.filter((x) => x !== w.day) : [...prev, w.day]
-                        )
-                      }
-                      className={`py-1.5 rounded-lg text-[11px] border ${
-                        sel
-                          ? 'bg-[var(--accent-gold)] text-[#0B1220] font-semibold border-transparent'
-                          : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                      }`}
-                    >
-                      {lang === 'sl' ? w.sl : w.en}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-            <button onClick={handleSaveHabit} className="w-full py-2.5 rounded-xl lbodi-gold-btn text-xs">
-              {tr('save')}
-            </button>
-          </div>
-        </div>
+      {tab === 'templates' && (
+        <section className="space-y-3">
+          <SectionHeading
+            title={L('Predlogi navad', 'Habit templates')}
+            description={L('Neobvezni predlogi krščanskih in življenjskih navad. Dodaš jih z enim klikom.', 'Optional faith and life habits. Add them with one click.')}
+          />
+          <ul className="card divide-y divide-line overflow-hidden">
+            {HABIT_TEMPLATES.map((tpl) => {
+              const added = existingTitles.has(`${tpl.titleSl} / ${tpl.titleEn}`.toLowerCase());
+              const cat = categoryMeta(tpl.category);
+              return (
+                <li key={tpl.id} className="flex items-center gap-3 px-4 py-3.5">
+                  <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface-2 text-fg-2">
+                    <Icon name={cat.icon} size={16} />
+                  </span>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium">{lang === 'sl' ? tpl.titleSl : tpl.titleEn}</p>
+                    <p className="text-xs text-fg-2">{lang === 'sl' ? tpl.descriptionSl : tpl.descriptionEn}</p>
+                  </div>
+                  {added ? (
+                    <Badge tone="success" icon="check">
+                      {L('Dodano', 'Added')}
+                    </Badge>
+                  ) : (
+                    <Button size="sm" variant="outline" icon="plus" onClick={() => addTemplate(tpl)}>
+                      {L('Dodaj', 'Add')}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
       )}
-    </LBODIShell>
+
+      <Dialog
+        open={editorOpen}
+        onClose={() => setEditorOpen(false)}
+        dismissible={!saving}
+        title={form.id ? L('Uredi navado', 'Edit habit') : L('Nova navada', 'New habit')}
+        footer={
+          <>
+            <Button variant="outline" onClick={() => setEditorOpen(false)} disabled={saving}>
+              {L('Prekliči', 'Cancel')}
+            </Button>
+            <Button variant="primary" type="submit" form="habit-form" loading={saving}>
+              {form.id ? L('Shrani spremembe', 'Save changes') : L('Dodaj navado', 'Add habit')}
+            </Button>
+          </>
+        }
+      >
+        <form id="habit-form" onSubmit={submit} className="space-y-5" noValidate>
+          <Input
+            label={L('Ime', 'Name')}
+            required
+            value={form.title}
+            error={errors.title}
+            onChange={(e) => set('title', e.target.value)}
+            placeholder={L('npr. Jutranja molitev', 'e.g. Morning prayer')}
+            maxLength={120}
+          />
+          <Textarea
+            label={L('Opis', 'Description')}
+            optionalLabel={L('neobvezno', 'optional')}
+            rows={2}
+            value={form.description}
+            onChange={(e) => set('description', e.target.value)}
+          />
+          <ChipGroup
+            label={L('Kategorija', 'Category')}
+            value={form.category}
+            onChange={(v) => set('category', v)}
+            options={HABIT_CATEGORIES.map((c) => ({ value: c.value, label: lang === 'sl' ? c.sl : c.en }))}
+          />
+          <ChipGroup
+            label={L('Prioriteta', 'Priority')}
+            value={form.priority}
+            onChange={(v) => set('priority', v)}
+            options={HABIT_PRIORITIES.map((p) => ({ value: p.value, label: lang === 'sl' ? p.sl : p.en }))}
+          />
+          <div>
+            <ChipGroup
+              label={L('Ponavljanje', 'Repeat')}
+              value={form.repeatType}
+              onChange={(v) => set('repeatType', v)}
+              options={[
+                { value: 'daily', label: L('Vsak dan', 'Every day') },
+                { value: 'weekdays', label: L('Izbrani dnevi', 'Specific days') },
+                { value: 'one_time', label: L('Samo danes', 'Today only') },
+              ]}
+            />
+            {form.repeatType === 'weekdays' ? (
+              <div className="mt-3">
+                <div className="grid grid-cols-7 gap-1.5" role="group" aria-label={L('Dnevi v tednu', 'Days of week')}>
+                  {WEEKDAYS.map((w) => {
+                    const sel = form.repeatDays.includes(w.day);
+                    return (
+                      <button
+                        key={w.day}
+                        type="button"
+                        aria-pressed={sel}
+                        onClick={() =>
+                          set('repeatDays', sel ? form.repeatDays.filter((d) => d !== w.day) : [...form.repeatDays, w.day])
+                        }
+                        className="chip px-0"
+                      >
+                        {lang === 'sl' ? w.sl : w.en}
+                      </button>
+                    );
+                  })}
+                </div>
+                {errors.days ? (
+                  <p className="field-error" role="alert">
+                    <Icon name="circle-alert" size={13} /> {errors.days}
+                  </p>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Input
+              type="number"
+              inputMode="decimal"
+              min={0}
+              label={L('Dnevni cilj', 'Daily target')}
+              optionalLabel={L('neobv.', 'opt.')}
+              value={form.targetValue}
+              error={errors.target}
+              onChange={(e) => set('targetValue', e.target.value)}
+              placeholder="10000"
+            />
+            <Input
+              label={L('Enota', 'Unit')}
+              optionalLabel={L('neobv.', 'opt.')}
+              value={form.unit}
+              onChange={(e) => set('unit', e.target.value)}
+              placeholder={L('korakov', 'steps')}
+            />
+            <Input
+              type="time"
+              className="col-span-2 sm:col-span-1"
+              label={L('Opomnik', 'Reminder')}
+              optionalLabel={L('neobv.', 'opt.')}
+              value={form.reminderTime}
+              onChange={(e) => set('reminderTime', e.target.value)}
+            />
+          </div>
+        </form>
+      </Dialog>
+    </AppShell>
   );
 }

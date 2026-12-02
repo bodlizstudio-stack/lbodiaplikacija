@@ -1,13 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'expo-router';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell, CrossIcon, SacredDivider } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
+import { HabitCheckRow, isGymRecord } from '../../src/components/HabitCheckRow';
 import { AUTHENTIC_BIBLE_VERSES } from '../../src/data/seedData';
 import {
   DAILY_REFLECTION_QUESTIONS,
   DEFAULT_DASHBOARD_SECTIONS,
   DEFAULT_DISCIPLINE_PRIVACY,
-  DEFAULT_NUTRITION_TARGETS,
 } from '../../src/data/faithData';
 import {
   calculateCompletedDaysStreak,
@@ -19,9 +18,45 @@ import {
   isEveningHour,
 } from '../../src/utils/dateUtils';
 import { DashboardSectionId } from '../../src/types';
+import {
+  Badge,
+  Button,
+  Carousel,
+  Card,
+  CardHeader,
+  Dialog,
+  EmptyState,
+  Icon,
+  IconName,
+  NavLink,
+  ProgressBar,
+  ProgressRing,
+  Switch,
+  cx,
+  useGo,
+  slDays,
+  useLang,
+  useToast,
+} from '../../src/ui';
 
-export default function HomeDashboardScreen() {
-  const router = useRouter();
+function formatLongDate(dateStr: string, lang: 'sl' | 'en') {
+  try {
+    const [y, m, d] = dateStr.split('-').map(Number);
+    return new Intl.DateTimeFormat(lang === 'sl' ? 'sl-SI' : 'en-GB', {
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+      timeZone: 'UTC',
+    }).format(new Date(Date.UTC(y, m - 1, d, 12)));
+  } catch {
+    return dateStr;
+  }
+}
+
+export default function TodayScreen() {
+  const go = useGo();
+  const toast = useToast();
+  const { lang, L } = useLang();
   const {
     state,
     todayDateStr,
@@ -34,812 +69,491 @@ export default function HomeDashboardScreen() {
     pushInAppNotification,
   } = useApp();
 
-  const lang = state.settings.language;
   const tz = state.settings.timezone || 'Europe/Ljubljana';
-  const localHour = getLjubljanaHour(new Date(), tz);
+  const hour = getLjubljanaHour(new Date(), tz);
   const isEvening = isEveningHour(tz);
+  const name = (state.settings.profileName || 'Luka').split(' ')[0];
+  const [customizeOpen, setCustomizeOpen] = useState(false);
 
-  const [restAlertMsg, setRestAlertMsg] = useState<string | null>(null);
-  const [customizeVisible, setCustomizeVisible] = useState(false);
+  const greeting =
+    hour < 11 ? L(`Dobro jutro, ${name}`, `Good morning, ${name}`) : hour < 18 ? L(`Dober dan, ${name}`, `Good afternoon, ${name}`) : L(`Dober večer, ${name}`, `Good evening, ${name}`);
+  const greetingSub = isEvening
+    ? L('Zaključi dan v miru, hvaležnosti in molitvi.', 'Close the day in peace, gratitude and prayer.')
+    : L('Bog ti je podaril nov dan. Danes je nova priložnost za rast.', 'God has given you a new day — another chance to grow.');
 
-  // Live ticker only updates when viewing screen; streak itself derives from persisted startTimestamp
-  const [nowMs, setNowMs] = useState(Date.now());
-  useEffect(() => {
-    const id = setInterval(() => setNowMs(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, []);
-
-  // Greeting by local time
-  const greetingText = useMemo(() => {
-    if (lang === 'en') {
-      if (localHour < 11) return 'Good morning, Luka.';
-      if (localHour < 18) return 'Good afternoon, Luka.';
-      return 'Good evening, Luka.';
-    }
-    if (localHour < 11) return 'Dobro jutro, Luka.';
-    if (localHour < 18) return 'Dober dan, Luka.';
-    return 'Dober večer, Luka.';
-  }, [lang, localHour]);
-
-  const greetingSubText = useMemo(() => {
-    if (lang === 'en') {
-      return isEvening
-        ? 'Close this day in peace, gratitude, and prayer.'
-        : 'God has given you another day to grow in Christ.';
-    }
-    return isEvening
-      ? 'Zaključi današnji dan v miru, hvaležnosti in molitvi.'
-      : 'Bog ti je podaril nov dan. Danes je nova priložnost za rast z Bogom.';
-  }, [lang, isEvening]);
-
-  // Deterministic Daily Scripture (does not shuffle on reload)
-  const verseOfTheDay = useMemo(() => {
-    const idx = getDailyScriptureIndex(todayDateStr, AUTHENTIC_BIBLE_VERSES.length);
-    return AUTHENTIC_BIBLE_VERSES[idx] || AUTHENTIC_BIBLE_VERSES[0];
-  }, [todayDateStr]);
-  const isVerseSaved = state.favoriteVerseIds.includes(verseOfTheDay.id);
-
-  // Deterministic Daily Reflection Question + inline saved answer
-  const reflectionQuestionObj = useMemo(() => {
-    const idx = getDailyReflectionIndex(todayDateStr, DAILY_REFLECTION_QUESTIONS.length);
-    return DAILY_REFLECTION_QUESTIONS[idx] || DAILY_REFLECTION_QUESTIONS[0];
-  }, [todayDateStr]);
-  const reflectionQuestionText =
-    lang === 'sl' ? reflectionQuestionObj.sl : reflectionQuestionObj.en;
-  const savedReflection = state.dailyReflections?.[todayDateStr];
-  const [reflectionAnswer, setReflectionAnswer] = useState(savedReflection?.answer || '');
-  const [reflectionSavedToast, setReflectionSavedToast] = useState(false);
-
-  useEffect(() => {
-    setReflectionAnswer(savedReflection?.answer || '');
-  }, [savedReflection?.answer, todayDateStr]);
-
-  // Daily progress & habits
+  /* ----------------------------- Today's habits ----------------------------- */
   const todayRecords = useMemo(
     () => state.dailyHabitRecords.filter((r) => r.date === todayDateStr),
     [state.dailyHabitRecords, todayDateStr]
   );
-  const completedCount = todayRecords.filter((r) => r.completed).length;
-  const scheduledCount = todayRecords.length;
-  const completionPct =
-    scheduledCount > 0 ? Math.round((completedCount / scheduledCount) * 100) : 100;
-  const completedDaysStreak = useMemo(
+  const completed = todayRecords.filter((r) => r.completed).length;
+  const scheduled = todayRecords.length;
+  const pct = scheduled > 0 ? Math.round((completed / scheduled) * 100) : 0;
+  const streak = useMemo(
     () => calculateCompletedDaysStreak(state.dailySummaries, todayDateStr),
     [state.dailySummaries, todayDateStr]
   );
-  const gymRestUsedThisWeek = getGymRestDaysUsedThisWeek(todayDateStr);
-
-  // Discipline summary (No Fap / Purity)
-  const disciplinePrivacy = state.settings.disciplinePrivacy || DEFAULT_DISCIPLINE_PRIVACY;
-  const nofapLive = useMemo(
-    () => calculateNoFapStreak(state.nofapState.startTimestamp, nowMs),
-    [state.nofapState.startTimestamp, nowMs]
+  const restUsed = getGymRestDaysUsedThisWeek(todayDateStr);
+  const [showAllHabits, setShowAllHabits] = useState(false);
+  const orderedRecords = useMemo(
+    () => [...todayRecords].sort((a, b) => Number(a.completed) - Number(b.completed)),
+    [todayRecords]
   );
+  const visibleRecords = showAllHabits ? orderedRecords : orderedRecords.slice(0, 6);
 
-  // Lifestyle Vision & 14-day schedule
-  const latestVision = state.visionVersions?.[0];
-  const visionTextPreview =
-    latestVision?.visionStatement ||
-    state.visionDraft?.visionStatement ||
-    (lang === 'sl'
-      ? 'Opiši življenje, ki ga z Božjo pomočjo gradiš vsak dan.'
-      : 'Define the Christian life and habits you are building step by step.');
-  const anchorDate = state.settings.visionReminderAnchorDate || todayDateStr;
-  const biweeklyStatus = useMemo(
-    () => calculateNext14DayReminder(anchorDate, todayDateStr),
-    [anchorDate, todayDateStr]
-  );
-
-  // Trigger honest in-app reminder notification if 14-day vision review is due today
-  useEffect(() => {
-    if (biweeklyStatus.isDueToday) {
-      pushInAppNotification({
-        reminderType: 'biweekly_vision',
-        date: todayDateStr,
-        title: lang === 'sl' ? '14-dnevni pregled vizije' : '14-Day Lifestyle Vision Check',
-        body:
-          lang === 'sl'
-            ? 'Minilo je 14 dni. Poglej svojo vizijo in preveri, ali tvoje navade vodijo v pravo smer.'
-            : '14 days have passed. Revisit your lifestyle vision and align your habits.',
-        route: '/modals/vision',
-      });
-    }
-  }, [biweeklyStatus.isDueToday, todayDateStr, lang, pushInAppNotification]);
-
-  // Nutrition summary today
-  const todayNutrition = state.nutritionEntries?.[todayDateStr];
-  const nutritionTargets = state.settings.nutritionTargets || DEFAULT_NUTRITION_TARGETS;
-
-  // Section personalization
-  const sectionConfigs = useMemo(() => {
-    const raw = state.settings.dashboardSections;
-    if (raw && raw.length > 0) return raw;
-    return DEFAULT_DASHBOARD_SECTIONS;
-  }, [state.settings.dashboardSections]);
-
-  const moveSection = async (idx: number, delta: -1 | 1) => {
-    const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx >= sectionConfigs.length) return;
-    const copy = [...sectionConfigs];
-    const [moved] = copy.splice(idx, 1);
-    copy.splice(targetIdx, 0, moved);
-    await updateDashboardSections(copy);
-  };
-
-  const toggleSectionEnabled = async (id: DashboardSectionId) => {
-    const copy = sectionConfigs.map((s) =>
-      s.id === id ? { ...s, enabled: !s.enabled } : s
-    );
-    await updateDashboardSections(copy);
-  };
-
-  const handleGymRestClick = async (e: React.MouseEvent, habitId: string) => {
-    e.stopPropagation();
+  const handleRest = async (habitId: string) => {
     const res = await toggleGymRestDay(todayDateStr, habitId);
     if (!res.ok) {
-      setRestAlertMsg(
-        lang === 'sl'
-          ? 'Največ 2 dni počitka na teden sta že porabljena (2/2). Danes je priložnost za trening.'
-          : 'Maximum 2 rest days in one week already used (2/2).'
-      );
-      setTimeout(() => setRestAlertMsg(null), 4500);
-    } else {
-      setRestAlertMsg(null);
+      toast.error(L('Ta teden sta oba dneva počitka že porabljena (2/2).', 'Both rest days are already used this week (2/2).'));
     }
   };
 
-  const handleSaveReflection = async () => {
-    if (!reflectionAnswer.trim()) return;
-    await saveDailyReflection(todayDateStr, reflectionQuestionText, reflectionAnswer.trim());
-    setReflectionSavedToast(true);
-    setTimeout(() => setReflectionSavedToast(false), 2000);
+  /* -------------------------------- Scripture ------------------------------- */
+  const verse = useMemo(() => {
+    const idx = getDailyScriptureIndex(todayDateStr, AUTHENTIC_BIBLE_VERSES.length);
+    return AUTHENTIC_BIBLE_VERSES[idx] || AUTHENTIC_BIBLE_VERSES[0];
+  }, [todayDateStr]);
+  const verseSaved = state.favoriteVerseIds.includes(verse.id);
+
+  /* ------------------------------- Reflection ------------------------------- */
+  const question = useMemo(() => {
+    const idx = getDailyReflectionIndex(todayDateStr, DAILY_REFLECTION_QUESTIONS.length);
+    return DAILY_REFLECTION_QUESTIONS[idx] || DAILY_REFLECTION_QUESTIONS[0];
+  }, [todayDateStr]);
+  const questionText = lang === 'sl' ? question.sl : question.en;
+  const savedReflection = state.dailyReflections?.[todayDateStr];
+  const [answer, setAnswer] = useState(savedReflection?.answer || '');
+  const [savingReflection, setSavingReflection] = useState(false);
+  useEffect(() => {
+    setAnswer(savedReflection?.answer || '');
+  }, [savedReflection?.answer, todayDateStr]);
+  const reflectionDirty = answer.trim() !== (savedReflection?.answer || '').trim();
+
+  const saveReflection = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!answer.trim()) return;
+    setSavingReflection(true);
+    try {
+      await saveDailyReflection(todayDateStr, questionText, answer.trim());
+      toast.success(L('Razmislek je shranjen.', 'Reflection saved.'));
+    } catch {
+      toast.error(L('Shranjevanje ni uspelo. Poskusi znova.', 'Could not save. Please try again.'));
+    } finally {
+      setSavingReflection(false);
+    }
   };
 
-  const circumference = 238.76; // 2 * Math.PI * 38
-  const strokeDashoffset = (
-    circumference -
-    (Math.min(100, Math.max(0, completionPct)) / 100) * circumference
-  ).toFixed(2);
+  /* ------------------------------ Vision / misc ----------------------------- */
+  const disciplinePrivacy = state.settings.disciplinePrivacy || DEFAULT_DISCIPLINE_PRIVACY;
+  const latestVision = state.visionVersions?.[0];
+  const visionText = latestVision?.visionStatement || state.visionDraft?.visionStatement || '';
+  const anchorDate = state.settings.visionReminderAnchorDate || todayDateStr;
+  const biweekly = useMemo(() => calculateNext14DayReminder(anchorDate, todayDateStr), [anchorDate, todayDateStr]);
+
+  useEffect(() => {
+    if (!biweekly.isDueToday) return;
+    pushInAppNotification({
+      reminderType: 'biweekly_vision',
+      date: todayDateStr,
+      title: L('14-dnevni pregled vizije', '14-day vision review'),
+      body: L(
+        'Minilo je 14 dni. Poglej svojo vizijo in preveri, ali te navade vodijo v pravo smer.',
+        '14 days have passed. Revisit your vision and check your habits are leading the right way.'
+      ),
+      route: '/modals/vision',
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [biweekly.isDueToday, todayDateStr]);
+
+  /* --------------------------- Section configuration ------------------------ */
+  const sectionConfigs = useMemo(() => {
+    const raw = state.settings.dashboardSections;
+    // Nutrition was removed from the app; hide its legacy section config.
+    return (raw && raw.length > 0 ? raw : DEFAULT_DASHBOARD_SECTIONS).filter((s) => s.id !== 'nutrition');
+  }, [state.settings.dashboardSections]);
 
   const sectionLabels: Record<DashboardSectionId, string> = {
-    scripture: lang === 'sl' ? 'Današnja Božja beseda' : 'Daily Scripture',
-    dailyReflection: lang === 'sl' ? 'Dnevno razmišljanje' : 'Daily Reflection',
-    dailyProgress: lang === 'sl' ? 'Današnji napredek navad' : 'Daily Progress',
-    quickActions: lang === 'sl' ? 'Hitri dostop' : 'Quick Access',
-    discipline: disciplinePrivacy.customTitle || 'Disciplina in čistost',
-    vision: lang === 'sl' ? 'Življenje, ki ga gradim' : 'My Lifestyle Vision',
-    nutrition: lang === 'sl' ? 'Prehrana danes' : 'Today’s Nutrition',
-    eveningReflection: lang === 'sl' ? 'Večerni pregled in zahvala' : 'Evening Reflection',
+    scripture: L('Božja beseda dneva', 'Daily scripture'),
+    dailyReflection: L('Vprašanje dneva', 'Daily question'),
+    dailyProgress: L('Današnje navade', "Today's habits"),
+    quickActions: L('Hitri dostop', 'Quick access'),
+    discipline: disciplinePrivacy.customTitle || L('Disciplina in čistost', 'Purity & self-control'),
+    vision: L('Moja vizija', 'My vision'),
+    nutrition: L('Prehrana danes', 'Nutrition today'),
+    eveningReflection: L('Večerni zaključek', 'Evening wind-down'),
   };
 
-  const orderedVisibleIds = useMemo(() => {
+  const orderedIds = useMemo(() => {
     const ids = sectionConfigs.filter((s) => s.enabled).map((s) => s.id);
-    // In evening hours, naturally elevate eveningReflection closer to top (after scripture)
     if (isEvening && ids.includes('eveningReflection')) {
-      const withoutEvening = ids.filter((id) => id !== 'eveningReflection');
-      const scripturePos = withoutEvening.indexOf('scripture');
-      withoutEvening.splice(scripturePos >= 0 ? scripturePos + 1 : 0, 0, 'eveningReflection');
-      return withoutEvening;
+      const rest = ids.filter((id) => id !== 'eveningReflection');
+      // In the evening, the wind-down section moves to the top.
+      return ['eveningReflection', ...rest] as DashboardSectionId[];
     }
     return ids;
   }, [sectionConfigs, isEvening]);
 
+  const moveSection = (idx: number, delta: -1 | 1) => {
+    const target = idx + delta;
+    if (target < 0 || target >= sectionConfigs.length) return;
+    const copy = [...sectionConfigs];
+    const [moved] = copy.splice(idx, 1);
+    copy.splice(target, 0, moved);
+    updateDashboardSections(copy);
+  };
+
+  const toggleSection = (id: DashboardSectionId) =>
+    updateDashboardSections(sectionConfigs.map((s) => (s.id === id ? { ...s, enabled: !s.enabled } : s)));
+
+  /* --------------------------------- Render --------------------------------- */
   const renderSection = (id: DashboardSectionId) => {
     switch (id) {
+      case 'dailyProgress':
+        return (
+          <Card key={id} padded={false}>
+            <div className="flex items-center gap-5 p-4 sm:p-5">
+              <ProgressRing value={pct} size={76} stroke={7} label={L(`${pct} % opravljeno`, `${pct}% done`)}>
+                <span className="tabular text-lg font-semibold">{pct}%</span>
+              </ProgressRing>
+              <div className="min-w-0 flex-1">
+                <h2 className="text-section">{sectionLabels.dailyProgress}</h2>
+                <p className="mt-0.5 text-sm text-fg-2">
+                  {scheduled === 0
+                    ? L('Za danes ni načrtovanih navad.', 'No habits scheduled today.')
+                    : completed === scheduled
+                    ? L('Vse opravljeno. Hvala Bogu za zvestobo.', 'All done. Thank God for faithfulness.')
+                    : L(`Opravljeno ${completed} od ${scheduled}`, `${completed} of ${scheduled} done`)}
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <Badge tone={streak > 0 ? 'accent' : 'neutral'} icon="flame">
+                    {L(`${slDays(streak)} zapored`, `${streak}-day streak`)}
+                  </Badge>
+                  <Badge icon="bed-double">{L(`Počitek ${restUsed}/2`, `Rest ${restUsed}/2`)}</Badge>
+                </div>
+              </div>
+              <NavLink href="/habits" className="hidden shrink-0 text-sm font-medium text-fg-2 hover:text-fg sm:block">
+                {L('Vse navade', 'All habits')}
+              </NavLink>
+            </div>
+            {scheduled === 0 ? (
+              <div className="border-t border-line">
+                <EmptyState
+                  compact
+                  icon="list-checks"
+                  title={L('Ni navad za danes', 'Nothing scheduled')}
+                  description={L('Dodaj navado ali izberi predlogo.', 'Add a habit or pick a template.')}
+                  action={
+                    <Button size="sm" variant="outline" icon="plus" onClick={() => go('/habits')}>
+                      {L('Dodaj navado', 'Add habit')}
+                    </Button>
+                  }
+                />
+              </div>
+            ) : (
+              <div className="border-t border-line p-1.5">
+                {visibleRecords.map((rec) => (
+                  <HabitCheckRow
+                    key={rec.id}
+                    record={rec}
+                    lang={lang}
+                    showCategory={false}
+                    onToggle={() => toggleHabitCompletion(todayDateStr, rec.habitId)}
+                    rest={isGymRecord(rec) ? { used: restUsed, onToggle: () => handleRest(rec.habitId) } : undefined}
+                  />
+                ))}
+                {orderedRecords.length > 6 ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowAllHabits((v) => !v)}
+                    className="flex w-full items-center justify-center gap-1 rounded-lg py-2 text-xs font-medium text-fg-2 hover:bg-surface-2/70 hover:text-fg"
+                  >
+                    {showAllHabits ? L('Pokaži manj', 'Show less') : L(`Pokaži še ${orderedRecords.length - 6}`, `Show ${orderedRecords.length - 6} more`)}
+                    <Icon name={showAllHabits ? 'chevron-up' : 'chevron-down'} size={14} />
+                  </button>
+                ) : null}
+              </div>
+            )}
+          </Card>
+        );
+
       case 'scripture':
         return (
-          <section
-            key="scripture"
-            className="lbodi-card thermal-top-edge p-4 sm:p-5 space-y-3 relative overflow-hidden"
-          >
+          <Card key={id} as="article">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-[var(--accent-gold)]">
-                <CrossIcon size={14} />
-                <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">
-                  {lang === 'sl' ? 'Današnja Božja beseda' : 'Daily Scripture'}
-                </span>
-              </div>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[var(--text-muted)] border border-[var(--border-subtle)]">
-                {lang === 'sl'
-                  ? verseOfTheDay.translationSl || 'Chraska'
-                  : verseOfTheDay.translationEn || 'KJV'}
-              </span>
-            </div>
-
-            <blockquote className="font-sacred text-xl sm:text-2xl leading-snug text-[var(--text-main)] italic">
-              &ldquo;{lang === 'sl' ? verseOfTheDay.textSl : verseOfTheDay.textEn}&rdquo;
-            </blockquote>
-
-            <p className="text-xs font-semibold text-[var(--accent-gold)] tracking-wide">
-              {lang === 'sl' ? verseOfTheDay.referenceSl : verseOfTheDay.referenceEn}
-            </p>
-
-            {(verseOfTheDay.reflectionSl || verseOfTheDay.reflectionEn) && (
-              <p className="text-xs text-[var(--text-muted)] leading-relaxed pt-2 border-t border-[var(--border-subtle)]">
-                {lang === 'sl' ? verseOfTheDay.reflectionSl : verseOfTheDay.reflectionEn}
+              <p className="flex items-center gap-2 text-xs font-medium text-fg-3">
+                <Icon name="cross" size={13} strokeWidth={2} className="text-accent-text" />
+                {sectionLabels.scripture}
               </p>
-            )}
-
-            <div className="flex flex-wrap gap-2 pt-1">
-              <button
-                onClick={() => router.replace('/(tabs)/faith' as any)}
-                className="px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)] hover:border-[var(--border-gold)] transition-colors"
-              >
-                {lang === 'sl' ? 'Preberi več' : 'Read More'}
-              </button>
-              <button
-                onClick={() => toggleFavoriteVerse(verseOfTheDay.id)}
-                className={`px-3 py-1.5 rounded-lg border text-xs font-medium flex items-center gap-1 transition-colors ${
-                  isVerseSaved
-                    ? 'bg-[var(--accent-gold)]/15 border-[var(--border-gold)] text-[var(--accent-gold)]'
-                    : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)]'
-                }`}
-              >
-                <span
-                  className="material-symbols-outlined text-sm"
-                  style={isVerseSaved ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                >
-                  bookmark
-                </span>
-                <span>{isVerseSaved ? (lang === 'sl' ? 'Shranjeno' : 'Saved') : (lang === 'sl' ? 'Shrani' : 'Save')}</span>
-              </button>
-              <button
-                onClick={() => router.push('/modals/journal' as any)}
-                className="px-3 py-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--accent-olive)] hover:border-[var(--accent-olive)] transition-colors"
-              >
-                {lang === 'sl' ? 'Razmisli' : 'Reflect'}
-              </button>
+              <span className="text-xs text-fg-3">{lang === 'sl' ? verse.translationSl || 'Chráska' : verse.translationEn || 'KJV'}</span>
             </div>
-          </section>
+            <blockquote className="scripture mt-3 text-[21px] leading-[1.45] sm:text-[23px]">
+              “{lang === 'sl' ? verse.textSl : verse.textEn}”
+            </blockquote>
+            <p className="mt-2 text-sm font-medium text-accent-text">{lang === 'sl' ? verse.referenceSl : verse.referenceEn}</p>
+            {(lang === 'sl' ? verse.reflectionSl : verse.reflectionEn) ? (
+              <p className="mt-3 border-t border-line pt-3 text-sm text-fg-2">{lang === 'sl' ? verse.reflectionSl : verse.reflectionEn}</p>
+            ) : null}
+            <div className="mt-4 flex flex-wrap gap-2">
+              <Button
+                size="sm"
+                variant={verseSaved ? 'secondary' : 'outline'}
+                icon={verseSaved ? 'bookmark-check' : 'bookmark'}
+                aria-pressed={verseSaved}
+                onClick={() => {
+                  toggleFavoriteVerse(verse.id);
+                  toast.success(verseSaved ? L('Odstranjeno iz shranjenih.', 'Removed from saved.') : L('Verz je shranjen.', 'Verse saved.'));
+                }}
+              >
+                {verseSaved ? L('Shranjeno', 'Saved') : L('Shrani', 'Save')}
+              </Button>
+              <Button size="sm" variant="ghost" onClick={() => go('/faith')}>
+                {L('Odpri Vero', 'Open Faith')}
+              </Button>
+            </div>
+          </Card>
         );
 
       case 'dailyReflection':
         return (
-          <section key="dailyReflection" className="lbodi-card p-4 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--accent-olive)]">
-                {lang === 'sl' ? 'Dnevno vprašanje' : 'Daily Reflection'}
-              </span>
-              {reflectionSavedToast && (
-                <span className="text-[11px] font-medium text-emerald-400">
-                  {lang === 'sl' ? 'Shranjeno ✓' : 'Saved ✓'}
-                </span>
-              )}
-            </div>
-            <p className="font-sacred text-lg font-medium text-[var(--text-main)]">
-              {reflectionQuestionText}
-            </p>
-            <div className="flex gap-2">
-              <input
-                value={reflectionAnswer}
-                onChange={(e) => setReflectionAnswer(e.target.value)}
-                placeholder={
-                  lang === 'sl'
-                    ? 'Zapiši kratek, iskren odgovor...'
-                    : 'Write a brief, honest reflection...'
-                }
-                className="flex-1 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-main)] focus:border-[var(--accent-gold)] focus:outline-none"
+          <Card key={id}>
+            <form onSubmit={saveReflection}>
+              <p className="text-xs font-medium text-fg-3">{sectionLabels.dailyReflection}</p>
+              <label htmlFor="daily-reflection" className="mt-1.5 block text-base font-medium text-fg">
+                {questionText}
+              </label>
+              <textarea
+                id="daily-reflection"
+                rows={2}
+                value={answer}
+                onChange={(e) => setAnswer(e.target.value)}
+                placeholder={L('Kratek, iskren odgovor …', 'A short, honest answer…')}
+                className="input mt-3"
               />
-              <button
-                onClick={handleSaveReflection}
-                className="px-3.5 py-2 rounded-xl lbodi-gold-btn text-xs whitespace-nowrap"
-              >
-                {lang === 'sl' ? 'Shrani' : 'Save'}
-              </button>
-            </div>
-          </section>
-        );
-
-      case 'dailyProgress':
-        return (
-          <section key="dailyProgress" className="lbodi-card p-4 sm:p-5 space-y-3.5 thermal-glow">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <span className="text-[10px] uppercase tracking-[0.14em] text-[var(--accent-gold)] font-semibold block">
-                  {lang === 'sl' ? 'Dnevna izvedba' : 'Daily Execution'}
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <span className="text-xs text-fg-3">
+                  {savedReflection && !reflectionDirty ? (
+                    <span className="inline-flex items-center gap-1 text-success">
+                      <Icon name="circle-check" size={13} /> {L('Shranjeno', 'Saved')}
+                    </span>
+                  ) : null}
                 </span>
-                <h3 className="font-sacred text-lg font-bold text-[var(--text-main)]">
-                  {lang === 'sl' ? 'Navade in disciplina' : 'Discipline Metric'}
-                </h3>
+                <Button type="submit" size="sm" variant="primary" disabled={!answer.trim() || !reflectionDirty} loading={savingReflection}>
+                  {L('Shrani', 'Save')}
+                </Button>
               </div>
-              <button
-                onClick={() => router.replace('/(tabs)/habits' as any)}
-                className="px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-gold)] text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-gold)] hover:bg-[#F97316]/15 transition-colors"
-              >
-                {lang === 'sl' ? 'Vse navade →' : 'All Habits →'}
-              </button>
-            </div>
-
-            <div className="flex items-center gap-4">
-              {/* Glowing Orange Circular Metric Ring */}
-              <div className="relative w-28 h-28 flex items-center justify-center flex-shrink-0">
-                <svg className="w-full h-full -rotate-90" viewBox="0 0 88 88">
-                  <defs>
-                    <filter id="perfGlow" x="-25%" y="-25%" width="150%" height="150%">
-                      <feDropShadow dx="0" dy="0" stdDeviation="2.5" floodColor="#F97316" floodOpacity="0.65" />
-                    </filter>
-                  </defs>
-                  <circle
-                    cx="44"
-                    cy="44"
-                    r="38"
-                    fill="transparent"
-                    stroke="var(--border-subtle)"
-                    strokeWidth="7.5"
-                  />
-                  <circle
-                    cx="44"
-                    cy="44"
-                    r="38"
-                    fill="transparent"
-                    stroke="#F97316"
-                    strokeWidth="7.5"
-                    strokeLinecap="round"
-                    strokeDasharray={circumference}
-                    strokeDashoffset={strokeDashoffset}
-                    filter="url(#perfGlow)"
-                  />
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center">
-                  <span className="font-sacred text-2xl font-bold text-[var(--text-main)] leading-none">
-                    {completionPct}%
-                  </span>
-                  <span className="text-[9px] uppercase tracking-[0.14em] text-[var(--text-muted)] mt-1">
-                    {lang === 'sl' ? 'DISCIPLINA' : 'DISCIPLINE'}
-                  </span>
-                </div>
-              </div>
-
-              {/* 2 Stacked Recessed Stat Cards */}
-              <div className="flex-1 min-w-0 space-y-2">
-                <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
-                  <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">
-                    {lang === 'sl' ? 'Opravljene naloge' : 'Tasks Completed'}
-                  </span>
-                  <div className="flex items-baseline gap-1 mt-0.5">
-                    <span className="font-sacred text-lg font-bold text-[var(--text-main)]">
-                      {completedCount}
-                    </span>
-                    <span className="text-xs text-[var(--text-muted)]">
-                      / {scheduledCount} {lang === 'sl' ? 'opravljeno' : 'Done'}
-                    </span>
-                  </div>
-                </div>
-                <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)]">
-                  <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] block">
-                    {lang === 'sl' ? 'Tedenski ritem' : 'Total Momentum'}
-                  </span>
-                  <p className="font-sacred text-sm font-bold text-[var(--accent-gold)] mt-0.5 truncate">
-                    {lang === 'sl'
-                      ? `${completedDaysStreak} dni zapored`
-                      : `${completedDaysStreak}d streak`}
-                    <span className="text-[11px] font-normal text-[var(--text-muted)]">
-                      {' '}• {lang === 'sl' ? 'Napredek, ne popolnost' : 'Progress, not perfection'}
-                    </span>
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {restAlertMsg && (
-              <div className="p-2.5 rounded-xl bg-red-900/20 border border-red-400/40 text-red-300 text-xs">
-                {restAlertMsg}
-              </div>
-            )}
-
-            <div className="space-y-2">
-              {todayRecords.slice(0, 6).map((rec) => {
-                const displayTitle =
-                  lang === 'en' && rec.habitTitleSnapshot.includes('/')
-                    ? rec.habitTitleSnapshot.split('/')[1].trim()
-                    : rec.habitTitleSnapshot.split('/')[0].trim();
-
-                const isGymHabit =
-                  rec.habitId === 'habit-gym' ||
-                  rec.habitCategorySnapshot === 'fitness' ||
-                  rec.habitTitleSnapshot.toLowerCase().includes('gym') ||
-                  rec.habitTitleSnapshot.toLowerCase().includes('fitnes');
-                const isRestDayToday = Boolean(rec.isRestDay || rec.notes === 'GYM_REST_DAY');
-
-                return (
-                  <div
-                    key={rec.id}
-                    className={`rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] overflow-hidden ${
-                      !rec.completed ? 'border-l-2 border-l-[#F97316]' : ''
-                    }`}
-                  >
-                    <div
-                      onClick={() => toggleHabitCompletion(todayDateStr, rec.habitId)}
-                      className="flex items-center justify-between p-3 cursor-pointer hover:bg-[var(--bg-elevated)]/40 transition-colors"
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div
-                          className={`w-6 h-6 rounded-md flex items-center justify-center flex-shrink-0 transition-colors ${
-                            rec.completed
-                              ? isRestDayToday
-                                ? 'bg-[#FFB347] text-[#0A0B0D]'
-                                : 'bg-[#F97316] text-white'
-                              : 'border border-[var(--border-gold)] bg-transparent'
-                          }`}
-                        >
-                          {rec.completed && (
-                            <span className="material-symbols-outlined text-sm font-bold">
-                              {isRestDayToday ? 'bedtime' : 'check'}
-                            </span>
-                          )}
-                        </div>
-                        <div className="min-w-0">
-                          <p
-                            className={`text-sm truncate ${
-                              rec.completed
-                                ? 'line-through text-[var(--text-muted)]'
-                                : 'text-[var(--text-main)] font-medium'
-                            }`}
-                          >
-                            {displayTitle}
-                          </p>
-                          {isRestDayToday && (
-                            <span className="text-[11px] text-[var(--accent-olive)]">
-                              {lang === 'sl'
-                                ? `Počitek zabeležen (${gymRestUsedThisWeek}/2 ta teden)`
-                                : `Rest day logged (${gymRestUsedThisWeek}/2 this week)`}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    {isGymHabit && (
-                      <div className="px-3 py-2 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 text-[11px] bg-[var(--bg-surface-soft)]">
-                        <span className="text-[var(--text-muted)]">
-                          {lang === 'sl'
-                            ? `Počitek ta teden: ${gymRestUsedThisWeek}/2`
-                            : `Weekly rest days: ${gymRestUsedThisWeek}/2`}
-                        </span>
-                        <button
-                          onClick={(e) => handleGymRestClick(e, rec.habitId)}
-                          className={`px-2.5 py-1 rounded-lg border text-[11px] font-medium transition-colors ${
-                            isRestDayToday
-                              ? 'bg-[#F97316] text-white border-transparent'
-                              : 'border-[var(--border-subtle)] text-[var(--text-main)] bg-[var(--bg-elevated)] hover:border-[var(--border-gold)]'
-                          }`}
-                        >
-                          {isRestDayToday
-                            ? lang === 'sl'
-                              ? '✓ Počitek danes (Prekliči)'
-                              : '✓ Rest Today (Undo)'
-                            : lang === 'sl'
-                            ? 'Danes sem imel počitek'
-                            : 'I had a rest today'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-          </section>
+            </form>
+          </Card>
         );
 
-      case 'quickActions':
+      case 'quickActions': {
+        const actions: { label: string; sub: string; icon: IconName; href: string }[] = [
+          { label: L('Molitev', 'Prayer'), sub: L('Pogovor z Bogom', 'Talk with God'), icon: 'heart', href: '/faith?tab=prayer' },
+          { label: L('Hvaležnost', 'Gratitude'), sub: L('Trije blagoslovi', 'Three blessings'), icon: 'hand-heart', href: '/modals/gratitude' },
+          { label: L('Dnevnik', 'Journal'), sub: L('Refleksija dneva', 'Daily reflection'), icon: 'notebook-pen', href: '/modals/journal' },
+          { label: L('Cilji', 'Goals'), sub: L('Smer in mejniki', 'Direction & milestones'), icon: 'flag', href: '/modals/goals' },
+          { label: L('Fokus', 'Focus'), sub: L('Globoko delo', 'Deep work'), icon: 'timer', href: '/modals/focus' },
+          { label: 'LBODI AI', sub: L('Premišljen nasvet', 'Thoughtful advice'), icon: 'sparkles', href: '/modals/ai-assistant' },
+          { label: L('Trening', 'Training'), sub: L('Vadba in počutje', 'Workout & check-in'), icon: 'dumbbell', href: '/modals/fitness' },
+          { label: L('Skozi leta', 'Through years'), sub: L('Primerjaj slike', 'Compare photos'), icon: 'history', href: '/modals/through-years' },
+          { label: L('Vizija', 'Vision'), sub: L('Kdo postajam', 'Who I am becoming'), icon: 'compass', href: '/modals/vision' },
+        ];
         return (
-          <section key="quickActions" className="grid grid-cols-3 gap-2.5">
-            {[
-              { label: lang === 'sl' ? 'Molitev' : 'Prayer', icon: 'favorite', route: '/(tabs)/faith' },
-              { label: lang === 'sl' ? 'Hvaležnost' : 'Gratitude', icon: 'volunteer_activism', route: '/modals/gratitude' },
-              { label: lang === 'sl' ? 'Navade' : 'Habits', icon: 'check_circle', route: '/(tabs)/habits' },
-              { label: lang === 'sl' ? 'Disciplina' : 'Discipline', icon: 'shield', route: '/modals/nofap' },
-              { label: lang === 'sl' ? 'Moj cilj' : 'My Goals', icon: 'flag', route: '/modals/goals' },
-              { label: lang === 'sl' ? 'Napredek' : 'Progress', icon: 'monitoring', route: '/(tabs)/progress' },
-            ].map((q) => (
-              <button
-                key={q.route}
-                onClick={() =>
-                  q.route.startsWith('/(tabs)')
-                    ? router.replace(q.route as any)
-                    : router.push(q.route as any)
-                }
-                className="lbodi-card p-3 flex flex-col items-center justify-center gap-1.5 hover:border-[var(--border-gold)] active:scale-95 transition-all"
-              >
-                <span className="material-symbols-outlined text-xl text-[var(--accent-gold)]">
-                  {q.icon}
-                </span>
-                <span className="text-xs font-medium text-[var(--text-main)]">{q.label}</span>
-              </button>
-            ))}
+          <section key={id} aria-label={sectionLabels.quickActions}>
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-section">{sectionLabels.quickActions}</h2>
+              <span className="flex items-center gap-1 text-xs text-fg-3 md:hidden">
+                {L('Podrsaj', 'Swipe')}
+                <Icon name="arrow-right" size={13} />
+              </span>
+            </div>
+            <Carousel label={sectionLabels.quickActions} itemWidth="minmax(148px, 42%)" prevLabel={L('Nazaj', 'Previous')} nextLabel={L('Naprej', 'Next')}>
+              {actions.map((a) => (
+                <NavLink key={a.href} href={a.href} className="card group flex h-full flex-col gap-4 p-4">
+                  <span className="tile-icon h-11 w-11 transition-transform duration-slow ease-out group-hover:-rotate-6 group-hover:scale-110">
+                    <Icon name={a.icon} size={20} strokeWidth={2} />
+                  </span>
+                  <span className="min-w-0">
+                    <span className="block text-sm font-semibold text-fg">{a.label}</span>
+                    <span className="mt-0.5 block truncate text-xs text-fg-2">{a.sub}</span>
+                  </span>
+                </NavLink>
+              ))}
+            </Carousel>
           </section>
         );
+      }
 
       case 'discipline':
         if (disciplinePrivacy.hideFromDashboard) return null;
-        return (
-          <section
-            key="discipline"
-            onClick={() => router.push('/modals/nofap' as any)}
-            className="lbodi-card p-4 sm:p-5 cursor-pointer hover:border-[var(--border-gold)] transition-colors space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <div className="w-7 h-7 rounded-lg bg-[#F97316]/15 border border-[#F97316]/30 flex items-center justify-center">
-                  <span className="material-symbols-outlined text-base text-[#F97316]">shield</span>
-                </div>
-                <h3 className="font-sacred text-sm sm:text-base font-bold text-[var(--text-main)]">
-                  {disciplinePrivacy.customTitle || (lang === 'sl' ? 'Disciplina in čistost' : 'Purity & Self-Control')}
-                </h3>
-              </div>
-              <span className="text-[10px] font-bold uppercase tracking-wider px-2.5 py-1 rounded bg-[#F97316]/15 border border-[#F97316]/35 text-[#F97316]">
-                {lang === 'sl' ? 'Ščit aktiven' : 'SHIELD ACTIVE'}
-              </span>
-            </div>
-
-            {/* 3 Recessed Stat Boxes matching Performance HQ */}
-            <div className="grid grid-cols-3 gap-2">
-              <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-center">
-                <p className="font-sacred text-2xl font-bold text-[var(--text-main)] leading-none">
-                  {nofapLive.days}
-                </p>
-                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mt-1 block">
-                  {lang === 'sl' ? 'DNI' : 'DAYS'}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-center">
-                <p className="font-sacred text-2xl font-bold text-[var(--text-main)] leading-none">
-                  {String(nofapLive.hours).padStart(2, '0')}
-                </p>
-                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mt-1 block">
-                  {lang === 'sl' ? 'UR' : 'HOURS'}
-                </span>
-              </div>
-              <div className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-center">
-                <p className="font-sacred text-2xl font-bold text-[#F97316] leading-none">
-                  {String(nofapLive.minutes).padStart(2, '0')}
-                </p>
-                <span className="text-[10px] uppercase tracking-wider text-[var(--text-muted)] mt-1 block">
-                  {lang === 'sl' ? 'MIN' : 'MINS'}
-                </span>
-              </div>
-            </div>
-
-            <p className="text-xs text-[var(--text-muted)]">
-              {lang === 'sl'
-                ? 'Tiha zvestoba in samokontrola vsak dan. Ko pride skušnjava, se obrni na Gospoda.'
-                : 'Quiet daily self-control and integrity. Turn to God whenever temptation knocks.'}
-            </p>
-            <div className="flex gap-2">
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  router.push('/modals/nofap?emergency=1' as any);
-                }}
-                className="flex-1 py-2.5 px-3 rounded-xl lbodi-gold-btn text-xs flex items-center justify-center gap-1.5"
-              >
-                <span className="material-symbols-outlined text-sm">bolt</span>
-                <span>{lang === 'sl' ? 'Potrebujem moč' : 'I Need Strength'}</span>
-              </button>
-              <button
-                onClick={(e) => {
-                  e.stopPropagation();
-                  router.push('/modals/nofap' as any);
-                }}
-                className="px-3.5 py-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--text-main)] hover:border-[var(--border-gold)] transition-colors"
-              >
-                {lang === 'sl' ? 'Odpri' : 'Open'}
-              </button>
-            </div>
-          </section>
-        );
+        return <DisciplineCard key={id} title={sectionLabels.discipline} startIso={state.nofapState.startTimestamp} />;
 
       case 'vision':
         return (
-          <section key="vision" className="lbodi-card p-4 space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] uppercase tracking-wider text-[var(--accent-gold)] font-semibold">
-                {lang === 'sl' ? 'Življenje, ki ga gradim' : 'My God-Centered Vision'}
-              </span>
-              <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--bg-elevated)] text-[var(--accent-olive)] font-semibold">
-                {biweeklyStatus.isDueToday
-                  ? lang === 'sl'
-                    ? 'Pregled danes'
-                    : 'Review Due Today'
-                  : lang === 'sl'
-                  ? `Pregled čez ${biweeklyStatus.daysUntil} dni`
-                  : `Review in ${biweeklyStatus.daysUntil}d`}
-              </span>
-            </div>
-            <p className="text-xs sm:text-sm text-[var(--text-main)] leading-relaxed line-clamp-3">
-              {visionTextPreview}
+          <Card key={id}>
+            <CardHeader
+              title={sectionLabels.vision}
+              icon="compass"
+              action={
+                <Badge tone={biweekly.isDueToday ? 'accent' : 'neutral'}>
+                  {biweekly.isDueToday ? L('Pregled danes', 'Review today') : L(`Pregled čez ${biweekly.daysUntil} d`, `Review in ${biweekly.daysUntil}d`)}
+                </Badge>
+              }
+            />
+            <p className={cx('mt-3 line-clamp-3 text-sm', visionText ? 'text-fg' : 'text-fg-2')}>
+              {visionText || L('Opiši življenje, ki ga z Božjo pomočjo gradiš vsak dan.', 'Describe the life you are building with God, day by day.')}
             </p>
-            <button
-              onClick={() => router.push('/modals/vision' as any)}
-              className="px-3.5 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-medium text-[var(--accent-gold)] hover:border-[var(--border-gold)] transition-colors"
-            >
-              {lang === 'sl' ? 'Preberi svojo vizijo' : 'Read My Vision'}
-            </button>
-          </section>
-        );
-
-      case 'nutrition':
-        return (
-          <section
-            key="nutrition"
-            onClick={() => router.push('/modals/nutrition' as any)}
-            className="lbodi-card p-4 cursor-pointer hover:border-[var(--border-gold)] transition-colors"
-          >
-            <div className="flex items-center justify-between mb-1.5">
-              <span className="text-[11px] uppercase tracking-wider text-[var(--text-muted)] font-semibold">
-                {lang === 'sl' ? 'Prehrana danes (Cal AI / Ročno)' : 'Nutrition Today'}
-              </span>
-              <span className="text-[11px] text-[var(--accent-gold)] font-medium">
-                {todayNutrition
-                  ? `${todayNutrition.calories} / ${nutritionTargets.calories} kcal`
-                  : lang === 'sl'
-                  ? 'Brez vnosa danes'
-                  : 'Not logged today'}
-              </span>
-            </div>
-            {todayNutrition ? (
-              <p className="text-xs text-[var(--text-muted)]">
-                B: {todayNutrition.proteinG}g / {nutritionTargets.proteinG}g • OH:{' '}
-                {todayNutrition.carbsG}g • M: {todayNutrition.fatG}g
-              </p>
-            ) : (
-              <p className="text-xs text-[var(--text-muted)]">
-                {lang === 'sl'
-                  ? 'Dotakni se za hiter ročni vnos ali uvoz izvoza iz Cal AI (CSV/JSON/PDF).'
-                  : 'Tap to log macros manually or import a Cal AI export.'}
-              </p>
-            )}
-          </section>
+            <Button size="sm" variant="outline" className="mt-4" iconRight="arrow-right" onClick={() => go('/modals/vision')}>
+              {visionText ? L('Odpri vizijo', 'Open vision') : L('Zapiši vizijo', 'Write your vision')}
+            </Button>
+          </Card>
         );
 
       case 'eveningReflection':
         return (
-          <section
-            key="eveningReflection"
-            className={`lbodi-card p-4 space-y-2.5 ${
-              isEvening ? 'border-[var(--border-gold)] thermal-glow' : ''
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <span className="material-symbols-outlined text-[var(--accent-gold)] text-lg">
-                  nights_stay
-                </span>
-                <h3 className="text-sm font-semibold text-[var(--text-main)]">
-                  {lang === 'sl' ? 'Večerna umiritev in zahvala' : 'Evening Prayer & Gratitude'}
-                </h3>
-              </div>
-              {isEvening && (
-                <span className="text-[10px] px-2 py-0.5 rounded-full bg-[var(--accent-gold)]/15 text-[var(--accent-gold)] font-semibold">
-                  {lang === 'sl' ? 'Večer' : 'Evening'}
-                </span>
+          <Card key={id} className={cx(isEvening && 'border-accent/30')}>
+            <CardHeader
+              title={sectionLabels.eveningReflection}
+              icon="moon-star"
+              description={L(
+                'Zahvali se Gospodu za blagoslove dneva, zapiši kratko molitev in pripravi srce na jutri.',
+                'Thank the Lord for the day, pray briefly and prepare your heart for tomorrow.'
               )}
+              action={isEvening ? <Badge tone="accent">{L('Zdaj', 'Now')}</Badge> : undefined}
+            />
+            <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-3">
+              <Button variant="outline" icon="hand-heart" onClick={() => go('/modals/gratitude')}>
+                {L('Hvaležnost', 'Gratitude')}
+              </Button>
+              <Button variant="outline" icon="heart" onClick={() => go('/faith?tab=prayer')}>
+                {L('Molitev', 'Prayer')}
+              </Button>
+              <Button variant="outline" icon="activity" onClick={() => go('/modals/fitness')}>
+                {L('Dnevni check-in', 'Daily check-in')}
+              </Button>
             </div>
-            <p className="text-xs text-[var(--text-muted)]">
-              {lang === 'sl'
-                ? 'Pred spanjem se zahvali Gospodu za blagoslove dneva, zapiši kratko molitev in pripravi srce na jutri.'
-                : 'Thank the Lord before rest, pray honestly, and finish a 30-second check-in.'}
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              <button
-                onClick={() => router.push('/modals/gratitude' as any)}
-                className="py-2 px-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-main)]"
-              >
-                {lang === 'sl' ? 'Hvaležnost' : 'Gratitude'}
-              </button>
-              <button
-                onClick={() => router.replace('/(tabs)/faith?tab=prayer' as any)}
-                className="py-2 px-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-main)]"
-              >
-                {lang === 'sl' ? 'Večerna molitev' : 'Prayer'}
-              </button>
-              <button
-                onClick={() => router.push('/modals/fitness' as any)}
-                className="py-2 px-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-main)]"
-              >
-                {lang === 'sl' ? 'Check-in (30s)' : 'Check-In'}
-              </button>
-            </div>
-          </section>
+          </Card>
         );
     }
   };
 
   return (
-    <LBODIShell>
-      {/* Section A — Metallic Performance Hero Greeting */}
-      <section className="lbodi-card thermal-top-edge bg-gradient-to-br dark:from-[#292A2C] dark:via-[#1F2022] dark:to-[#17191D] from-white via-[#FAF7F1] to-[#F1F2F4] p-4 sm:p-5 relative overflow-hidden">
-        <div className="flex items-center justify-between gap-2 mb-2.5">
-          <div className="flex items-center gap-2">
-            <span className="px-2 py-0.5 rounded bg-[var(--bg-lowest)] border border-[var(--border-gold)] text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--accent-gold)]">
-              {lang === 'sl' ? 'Vera pred strahom' : 'Walk With Christ'}
-            </span>
-            <span className="flex items-center gap-1 text-[10px] font-semibold text-emerald-400">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              LBODI
-            </span>
-          </div>
-          <button
-            onClick={() => setCustomizeVisible(true)}
-            className="px-2.5 py-1 rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--accent-gold)] flex items-center gap-1 flex-shrink-0"
-            title={lang === 'sl' ? 'Prilagodi začetni zaslon' : 'Customize Home'}
-          >
-            <span className="material-symbols-outlined text-sm">dashboard_customize</span>
-            <span className="hidden sm:inline">{lang === 'sl' ? 'Prilagodi' : 'Layout'}</span>
-          </button>
-        </div>
-
-        <h1 className="font-sacred text-2xl sm:text-3xl font-bold text-[var(--text-main)] tracking-tight leading-tight">
-          {greetingText}
-        </h1>
-        <p className="text-xs sm:text-sm text-[var(--text-muted)] mt-1">
-          {greetingSubText}
-        </p>
-      </section>
-
-      <SacredDivider label={lang === 'sl' ? 'Jezus Kristus v središču' : 'Jesus Christ At The Center'} />
-
-      {orderedVisibleIds.map((id) => renderSection(id))}
-
-      {/* Customize Home Layout Overlay */}
-      {customizeVisible && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md lbodi-card p-5 space-y-3 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-semibold text-[var(--text-main)]">
-                {lang === 'sl' ? 'Prilagodi domači zaslon' : 'Customize Home Dashboard'}
-              </h3>
-              <button
-                onClick={() => setCustomizeVisible(false)}
-                className="text-[var(--text-muted)]"
-              >
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-            <p className="text-xs text-[var(--text-muted)]">
-              {lang === 'sl'
-                ? 'Vklopi, izklopi ali spremeni vrstni red kartic.'
-                : 'Show, hide, or reorder dashboard sections.'}
+    <AppShell
+      title={L('Danes', 'Today')}
+      header={
+        <div className="mb-6 flex items-end justify-between gap-4">
+          <div className="min-w-0">
+            <p className="flex items-center gap-2 text-sm capitalize text-fg-2">
+              <span className="live-dot" aria-hidden="true" />
+              {formatLongDate(todayDateStr, lang)}
             </p>
-            <div className="space-y-2">
-              {sectionConfigs.map((sec, idx) => (
-                <div
-                  key={sec.id}
-                  className="p-2.5 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] flex items-center justify-between gap-2"
-                >
-                  <label className="flex items-center gap-2.5 cursor-pointer flex-1">
-                    <input
-                      type="checkbox"
-                      checked={sec.enabled}
-                      onChange={() => toggleSectionEnabled(sec.id)}
-                      className="rounded accent-orange-500 w-4 h-4"
-                    />
-                    <span className="text-xs font-medium text-[var(--text-main)]">
-                      {sectionLabels[sec.id]}
-                    </span>
-                  </label>
-                  <div className="flex items-center gap-1">
-                    <button
-                      onClick={() => moveSection(idx, -1)}
-                      disabled={idx === 0}
-                      className="p-1 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] disabled:opacity-30"
-                    >
-                      <span className="material-symbols-outlined text-sm">arrow_upward</span>
-                    </button>
-                    <button
-                      onClick={() => moveSection(idx, 1)}
-                      disabled={idx === sectionConfigs.length - 1}
-                      className="p-1 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] disabled:opacity-30"
-                    >
-                      <span className="material-symbols-outlined text-sm">arrow_downward</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
+            <h1 className="mt-2 text-title">{greeting}</h1>
+            <p className="mt-1 text-sm text-fg-2">{greetingSub}</p>
           </div>
+          <Button
+            variant="ghost"
+            size="sm"
+            icon="sliders-horizontal"
+            onClick={() => setCustomizeOpen(true)}
+            aria-label={L('Prilagodi začetni zaslon', 'Customize home')}
+            className="shrink-0"
+          >
+            <span className="hidden sm:inline">{L('Prilagodi', 'Customize')}</span>
+          </Button>
         </div>
+      }
+    >
+      {orderedIds.length === 0 ? (
+        <Card>
+          <EmptyState
+            icon="layout-grid"
+            title={L('Vsi razdelki so skriti', 'All sections are hidden')}
+            description={L('Vklopi razdelke, ki jih želiš videti na začetnem zaslonu.', 'Turn on the sections you want on your home screen.')}
+            action={
+              <Button variant="outline" size="sm" onClick={() => setCustomizeOpen(true)}>
+                {L('Prilagodi', 'Customize')}
+              </Button>
+            }
+          />
+        </Card>
+      ) : (
+        orderedIds.map((id) => renderSection(id))
       )}
-    </LBODIShell>
+
+      <Dialog
+        open={customizeOpen}
+        onClose={() => setCustomizeOpen(false)}
+        title={L('Prilagodi začetni zaslon', 'Customize home')}
+        description={L('Izberi razdelke in njihov vrstni red. Spremembe se shranijo takoj.', 'Choose sections and their order. Changes save instantly.')}
+        footer={
+          <Button variant="primary" onClick={() => setCustomizeOpen(false)}>
+            {L('Končano', 'Done')}
+          </Button>
+        }
+      >
+        <ul className="divide-y divide-line rounded-lg border border-line">
+          {sectionConfigs.map((sec, idx) => (
+            <li key={sec.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-1.5">
+              <Switch className="flex-1" checked={sec.enabled} onChange={() => toggleSection(sec.id)} label={sectionLabels[sec.id]} />
+              <div className="flex">
+                <Button size="sm" variant="ghost" iconOnly icon="arrow-up" aria-label={L('Premakni gor', 'Move up')} disabled={idx === 0} onClick={() => moveSection(idx, -1)} />
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  iconOnly
+                  icon="arrow-down"
+                  aria-label={L('Premakni dol', 'Move down')}
+                  disabled={idx === sectionConfigs.length - 1}
+                  onClick={() => moveSection(idx, 1)}
+                />
+              </div>
+            </li>
+          ))}
+        </ul>
+      </Dialog>
+    </AppShell>
+  );
+}
+
+/** Live streak counter — isolated so only this card re-renders on each tick. */
+function DisciplineCard({ title, startIso }: { title: string; startIso: string }) {
+  const { L } = useLang();
+  const go = useGo();
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNow(Date.now()), 15000);
+    return () => clearInterval(id);
+  }, []);
+  const s = useMemo(() => calculateNoFapStreak(startIso, now), [startIso, now]);
+
+  return (
+    <Card>
+      <CardHeader
+        title={title}
+        icon="shield"
+        action={
+          <Button size="sm" variant="ghost" onClick={() => go('/modals/nofap')}>
+            {L('Odpri', 'Open')}
+          </Button>
+        }
+      />
+      <dl className="mt-4 grid grid-cols-3 divide-x divide-line rounded-lg border border-line">
+        {[
+          { v: s.days, k: L('dni', 'days') },
+          { v: String(s.hours).padStart(2, '0'), k: L('ur', 'hours') },
+          { v: String(s.minutes).padStart(2, '0'), k: L('minut', 'minutes') },
+        ].map((x) => (
+          <div key={x.k} className="px-3 py-3 text-center">
+            <dd className="tabular text-2xl font-semibold tracking-tight">{x.v}</dd>
+            <dt className="text-xs text-fg-3">{x.k}</dt>
+          </div>
+        ))}
+      </dl>
+      <p className="mt-3 text-sm text-fg-2">
+        {L('Ko pride skušnjava, se obrni na Gospoda.', 'When temptation comes, turn to the Lord.')}
+      </p>
+      <Button variant="primary" block className="mt-4" icon="zap" onClick={() => go('/modals/nofap?emergency=1')}>
+        {L('Potrebujem moč', 'I need strength')}
+      </Button>
+    </Card>
   );
 }

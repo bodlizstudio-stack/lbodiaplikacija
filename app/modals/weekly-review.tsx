@@ -1,26 +1,34 @@
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../src/store/AppContext';
-import { PerformanceHQShell } from '../../src/components/PerformanceHQShell';
+import { AppShell } from '../../src/components/AppShell';
+import { computeWeeklyReviewStats, getWeekBounds } from '../../src/utils/dateUtils';
 import {
-  computeWeeklyReviewStats,
-  getWeekBounds,
-} from '../../src/utils/dateUtils';
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  Checkbox,
+  EmptyState,
+  Notice,
+  ProgressBar,
+  Stat,
+  Textarea,
+  habitDisplayTitle,
+  useConfirm,
+  useLang,
+  useToast,
+} from '../../src/ui';
+
+type Key = 'achievements' | 'failedGoals' | 'learned' | 'improveNextWeek' | 'proudOf' | 'topGoalNextWeek';
 
 export default function WeeklyReviewModalScreen() {
-  const {
-    state,
-    todayDateStr,
-    tr,
-    submitWeeklyReview,
-    deleteWeeklyReview,
-  } = useApp();
+  const { state, todayDateStr, submitWeeklyReview, deleteWeeklyReview } = useApp();
+  const { lang, L } = useLang();
+  const toast = useToast();
+  const confirm = useConfirm();
 
-  const { weekStart, weekEnd } = useMemo(
-    () => getWeekBounds(todayDateStr),
-    [todayDateStr]
-  );
-
-  const autoStats = useMemo(
+  const { weekStart, weekEnd } = useMemo(() => getWeekBounds(todayDateStr), [todayDateStr]);
+  const stats = useMemo(
     () =>
       computeWeeklyReviewStats(
         weekStart,
@@ -30,207 +38,169 @@ export default function WeeklyReviewModalScreen() {
         state.manifestations,
         state.physiqueEntries
       ),
-    [
-      weekStart,
-      weekEnd,
-      state.dailyHabitRecords,
-      state.dailySummaries,
-      state.manifestations,
-      state.physiqueEntries,
-    ]
+    [weekStart, weekEnd, state.dailyHabitRecords, state.dailySummaries, state.manifestations, state.physiqueEntries]
   );
+  const existing = useMemo(() => state.weeklyReviews.find((r) => r.weekStartDate === weekStart), [state.weeklyReviews, weekStart]);
 
-  const existingThisWeek = useMemo(
-    () => state.weeklyReviews.find((r) => r.weekStartDate === weekStart),
-    [state.weeklyReviews, weekStart]
-  );
+  const [achievedNothing, setAchievedNothing] = useState(existing?.achievedNothing ?? false);
+  const [answers, setAnswers] = useState<Record<Key, string>>({
+    achievements: existing?.achievements ?? '',
+    failedGoals: existing?.failedGoals ?? '',
+    learned: existing?.learned ?? '',
+    improveNextWeek: existing?.improveNextWeek ?? '',
+    proudOf: existing?.proudOf ?? '',
+    topGoalNextWeek: existing?.topGoalNextWeek ?? '',
+  });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  const [achievedNothing, setAchievedNothing] = useState(
-    existingThisWeek?.achievedNothing ?? false
-  );
-  const [achievements, setAchievements] = useState(
-    existingThisWeek?.achievements ?? ''
-  );
-  const [failedGoals, setFailedGoals] = useState(
-    existingThisWeek?.failedGoals ?? ''
-  );
-  const [learned, setLearned] = useState(existingThisWeek?.learned ?? '');
-  const [improveNextWeek, setImproveNextWeek] = useState(
-    existingThisWeek?.improveNextWeek ?? ''
-  );
-  const [proudOf, setProudOf] = useState(existingThisWeek?.proudOf ?? '');
-  const [topGoalNextWeek, setTopGoalNextWeek] = useState(
-    existingThisWeek?.topGoalNextWeek ?? ''
-  );
-  const [errorMsg, setErrorMsg] = useState('');
-  const [savedNotice, setSavedNotice] = useState(false);
+  const questions: { key: Key; label: string }[] = [
+    { key: 'achievements', label: L('Kaj sem ta teden dejansko dosegel?', 'What did I actually achieve this week?') },
+    { key: 'failedGoals', label: L('Katerih ciljev nisem izpolnil in zakaj?', 'Which goals did I miss, and why?') },
+    { key: 'learned', label: L('Kaj sem se naučil?', 'What did I learn?') },
+    { key: 'improveNextWeek', label: L('Kaj moram naslednji teden izboljšati?', 'What must I improve next week?') },
+    { key: 'proudOf', label: L('Na kaj sem ponosen?', 'What am I proud of?') },
+    { key: 'topGoalNextWeek', label: L('Moj najpomembnejši cilj za naslednji teden', 'My most important goal for next week') },
+  ];
 
-  const handleToggleZeroAchievement = () => {
-    const next = !achievedNothing;
-    setAchievedNothing(next);
-    if (next) {
-      setAchievements("I DIDN'T ACHIEVE ANYTHING THIS WEEK.");
-      setProudOf('Nothing. Zero excuses next week.');
-    }
-  };
-
-  const handleSubmit = async () => {
-    if (!achievedNothing && !achievements.trim() && !topGoalNextWeek.trim()) {
-      setErrorMsg(
-        'Complete the review questions or select "I didn’t achieve anything this week".'
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!achievedNothing && !answers.achievements.trim() && !answers.topGoalNextWeek.trim()) {
+      setError(
+        L(
+          'Odgovori vsaj na prvo ali zadnje vprašanje ali iskreno označi, da ta teden nisi dosegel ničesar.',
+          'Answer at least the first or last question, or honestly mark that you achieved nothing this week.'
+        )
       );
       return;
     }
-    setErrorMsg('');
+    setError('');
+    setSaving(true);
     await submitWeeklyReview({
       weekStartDate: weekStart,
       weekEndDate: weekEnd,
       achievedNothing,
-      achievements: achievements.trim(),
-      failedGoals: failedGoals.trim(),
-      learned: learned.trim(),
-      improveNextWeek: improveNextWeek.trim(),
-      proudOf: proudOf.trim(),
-      topGoalNextWeek: topGoalNextWeek.trim(),
-      statsSnapshot: autoStats,
+      achievements: answers.achievements.trim() || (achievedNothing ? L('Ta teden nisem dosegel ničesar.', 'I achieved nothing this week.') : ''),
+      failedGoals: answers.failedGoals.trim(),
+      learned: answers.learned.trim(),
+      improveNextWeek: answers.improveNextWeek.trim(),
+      proudOf: answers.proudOf.trim(),
+      topGoalNextWeek: answers.topGoalNextWeek.trim(),
+      statsSnapshot: stats,
     });
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2500);
+    setSaving(false);
+    toast.success(existing ? L('Tedenski pregled je posodobljen.', 'Weekly review updated.') : L('Tedenski pregled je shranjen.', 'Weekly review saved.'));
   };
 
   return (
-    <PerformanceHQShell
-      showBackButton
-      subtitle={`Week: ${weekStart} → ${weekEnd}`}
+    <AppShell
+      title={L('Tedenski pregled', 'Weekly review')}
+      description={`${weekStart} – ${weekEnd}`}
+      back
+      section={L('Več', 'More')}
     >
-      {/* Automatic Weekly Telemetry */}
-      <section className="rounded-xl bg-surface-container p-space-md machined-border thermal-glow thermal-top-edge space-y-3">
-        <div className="flex justify-between items-center">
-          <span className="text-label-sm font-label-sm text-primary uppercase tracking-widest">
-            AUTOMATIC WEEKLY TELEMETRY
-          </span>
-          <span className="text-label-sm font-label-sm text-secondary font-bold">
-            {autoStats.weeklyCompletionPct}% EXECUTION
-          </span>
+      <Card>
+        <CardHeader
+          title={L('Ta teden v številkah', 'This week in numbers')}
+          description={L('Samodejno izračunano iz tvojih zapisov.', 'Calculated automatically from your records.')}
+          action={<Badge tone="accent">{stats.weeklyCompletionPct}%</Badge>}
+        />
+        <ProgressBar value={stats.weeklyCompletionPct} className="mt-4" label={L('Izvedba tedna', 'Weekly completion')} />
+        <div className="mt-5 grid grid-cols-2 gap-4 sm:grid-cols-4">
+          <Stat label={L('Opravljene navade', 'Habits done')} value={`${stats.completedHabits}/${stats.totalScheduledHabits}`} />
+          <Stat label={L('Povprečna disciplina', 'Avg. discipline')} value={`${stats.avgDisciplineScore}%`} />
+          <Stat label={L('Manifestacije', 'Manifestations')} value={stats.manifestationSessionsCount} />
+          <Stat label={L('Fotografija napredka', 'Progress photo')} value={stats.physiquePhotoTaken ? L('Da', 'Yes') : L('Ne', 'No')} />
         </div>
-
-        <div className="grid grid-cols-2 gap-2 text-center">
-          <div className="bg-surface-container-low p-2.5 rounded-lg machined-border">
-            <span className="text-headline-sm font-headline-sm text-white block">
-              {autoStats.completedHabits}/{autoStats.totalScheduledHabits}
-            </span>
-            <span className="text-label-sm font-label-sm text-tertiary uppercase">
-              Missions Done
-            </span>
+        <dl className="mt-5 grid gap-3 border-t border-line pt-4 text-sm sm:grid-cols-2">
+          <div>
+            <dt className="text-xs text-fg-3">{L('Najbolj dosledno', 'Most consistent')}</dt>
+            <dd className="mt-0.5 text-fg">{stats.mostConsistentHabit ? habitDisplayTitle(stats.mostConsistentHabit, lang) : '—'}</dd>
           </div>
-          <div className="bg-surface-container-low p-2.5 rounded-lg machined-border">
-            <span className="text-headline-sm font-headline-sm text-primary-container block">
-              {autoStats.avgDisciplineScore}%
-            </span>
-            <span className="text-label-sm font-label-sm text-tertiary uppercase">
-              Avg Discipline
-            </span>
+          <div>
+            <dt className="text-xs text-fg-3">{L('Največkrat izpuščeno', 'Most missed')}</dt>
+            <dd className="mt-0.5 text-fg">{stats.mostMissedHabit ? habitDisplayTitle(stats.mostMissedHabit, lang) : '—'}</dd>
           </div>
-        </div>
+        </dl>
+      </Card>
 
-        <div className="text-label-sm font-label-sm space-y-1 pt-2 border-t border-surface-variant">
-          <p className="text-on-surface">
-            MOST CONSISTENT:{' '}
-            <span className="text-emerald-400">
-              {autoStats.mostConsistentHabit || '—'}
-            </span>
-          </p>
-          <p className="text-on-surface">
-            MOST MISSED:{' '}
-            <span className="text-error">{autoStats.mostMissedHabit || '—'}</span>
-          </p>
-          <p className="text-on-surface">
-            MANIFESTATIONS: <span className="text-secondary">{autoStats.manifestationSessionsCount}</span> •
-            PHYSIQUE PHOTO:{' '}
-            <span className="text-primary">
-              {autoStats.physiquePhotoTaken ? 'VERIFIED' : 'PENDING'}
-            </span>
-          </p>
-        </div>
+      <Card>
+        <form onSubmit={submit} noValidate className="space-y-4">
+          <CardHeader
+            title={L('Šest vprašanj', 'Six questions')}
+            description={existing ? L('Pregled za ta teden že obstaja. Ob shranjevanju ga posodobiš.', 'A review for this week exists. Saving will update it.') : undefined}
+          />
+          <Checkbox
+            checked={achievedNothing}
+            onChange={setAchievedNothing}
+            label={L('Ta teden nisem dosegel ničesar.', 'I achieved nothing this week.')}
+            description={L('Iskrenost je začetek spremembe.', 'Honesty is where change begins.')}
+          />
+          {error ? <Notice tone="danger">{error}</Notice> : null}
+          <div className="grid gap-4 md:grid-cols-2">
+            {questions.map((q, i) => (
+              <Textarea
+                key={q.key}
+                label={`${i + 1}. ${q.label}`}
+                rows={3}
+                value={answers[q.key]}
+                onChange={(e) => setAnswers((a) => ({ ...a, [q.key]: e.target.value }))}
+              />
+            ))}
+          </div>
+          <div className="flex justify-end">
+            <Button type="submit" variant="primary" loading={saving}>
+              {existing ? L('Posodobi pregled', 'Update review') : L('Shrani pregled', 'Save review')}
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      <section aria-labelledby="past-reviews" className="space-y-3">
+        <h2 id="past-reviews" className="text-section">
+          {L('Pretekli pregledi', 'Past reviews')}
+        </h2>
+        <Card padded={false}>
+          {state.weeklyReviews.length === 0 ? (
+            <EmptyState compact icon="clipboard-check" title={L('Še ni pregledov', 'No reviews yet')} />
+          ) : (
+            <ul className="divide-y divide-line">
+              {state.weeklyReviews.map((rev) => (
+                <li key={rev.id} className="flex items-start gap-3 px-4 py-3 sm:px-5">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="tabular text-sm font-medium text-fg">
+                        {rev.weekStartDate} – {rev.weekEndDate}
+                      </span>
+                      {rev.statsSnapshot ? <Badge>{rev.statsSnapshot.weeklyCompletionPct}%</Badge> : null}
+                    </div>
+                    <p className="mt-0.5 line-clamp-2 text-sm text-fg-2">{rev.achievements || rev.topGoalNextWeek}</p>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconOnly
+                    icon="trash-2"
+                    aria-label={L('Izbriši pregled', 'Delete review')}
+                    onClick={async () => {
+                      const ok = await confirm({
+                        title: L('Izbrišem tedenski pregled?', 'Delete weekly review?'),
+                        description: L('Tega dejanja ni mogoče razveljaviti.', 'This cannot be undone.'),
+                        confirmLabel: L('Izbriši', 'Delete'),
+                        tone: 'danger',
+                      });
+                      if (ok) {
+                        await deleteWeeklyReview(rev.id);
+                        toast.info(L('Pregled je izbrisan.', 'Review deleted.'));
+                      }
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
       </section>
-
-      {/* Honest Zero-Achievement Dedicated Button */}
-      <button
-        onClick={handleToggleZeroAchievement}
-        className={`w-full py-3 px-4 rounded-xl text-label-md font-label-md flex items-center justify-center gap-2 machined-border transition-colors ${
-          achievedNothing
-            ? 'bg-red-600 text-white font-bold'
-            : 'bg-error-container/30 text-error border border-error/50'
-        }`}
-      >
-        <span className="material-symbols-outlined text-base">
-          {achievedNothing ? 'check_box' : 'check_box_outline_blank'}
-        </span>
-        <span>{tr('achievedNothingBtn')}</span>
-      </button>
-
-      {/* 6 Mandatory Questions */}
-      <section className="rounded-xl bg-surface-container p-space-md machined-border space-y-3">
-        {errorMsg && <p className="text-label-sm text-error">{errorMsg}</p>}
-        {[
-          { label: tr('q1Achievements'), val: achievements, set: setAchievements },
-          { label: tr('q2Failed'), val: failedGoals, set: setFailedGoals },
-          { label: tr('q3Learned'), val: learned, set: setLearned },
-          { label: tr('q4Improve'), val: improveNextWeek, set: setImproveNextWeek },
-          { label: tr('q5Proud'), val: proudOf, set: setProudOf },
-          { label: tr('q6TopGoal'), val: topGoalNextWeek, set: setTopGoalNextWeek },
-        ].map((q, idx) => (
-          <div key={idx}>
-            <label className="text-label-sm font-label-sm text-primary uppercase block mb-1">
-              {q.label}
-            </label>
-            <textarea
-              value={q.val}
-              onChange={(e) => q.set(e.target.value)}
-              rows={2}
-              placeholder="..."
-              className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant text-white p-2.5 text-body-sm"
-            />
-          </div>
-        ))}
-
-        <button
-          onClick={handleSubmit}
-          className="w-full py-3 rounded-lg bg-gradient-to-r from-primary-container to-inverse-primary text-on-primary font-bold text-label-lg machined-border"
-        >
-          {savedNotice ? 'WEEKLY REVIEW LOGGED ✓' : tr('submitReviewBtn')}
-        </button>
-      </section>
-
-      {/* Past Reviews Archive */}
-      {state.weeklyReviews.length > 0 && (
-        <section className="space-y-2">
-          <span className="text-label-sm font-label-sm text-primary uppercase tracking-wider block">
-            PAST WEEKLY REVIEWS ({state.weeklyReviews.length})
-          </span>
-          {state.weeklyReviews.map((rev) => (
-            <div
-              key={rev.id}
-              className="rounded-xl bg-surface-container-low p-space-md machined-border"
-            >
-              <div className="flex justify-between items-center mb-1">
-                <span className="text-label-md font-label-md text-primary font-bold">
-                  {rev.weekStartDate} → {rev.weekEndDate}
-                </span>
-                <button
-                  onClick={() => deleteWeeklyReview(rev.id)}
-                  className="text-tertiary hover:text-error"
-                >
-                  <span className="material-symbols-outlined text-base">
-                    delete
-                  </span>
-                </button>
-              </div>
-              <p className="text-body-sm text-white">{rev.achievements}</p>
-            </div>
-          ))}
-        </section>
-      )}
-    </PerformanceHQShell>
+    </AppShell>
   );
 }

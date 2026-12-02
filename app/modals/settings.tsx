@@ -1,240 +1,220 @@
 import React, { useState } from 'react';
-import { useRouter } from 'expo-router';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell } from '../../src/components/LBODIShell';
-import {
-  clearPinCode,
-  exportCompleteBackup,
-  importBackupFromFile,
-  savePinCode,
-} from '../../src/services/securityService';
-import { ThemeMode } from '../../src/types';
+import { AppShell } from '../../src/components/AppShell';
+import { clearPinCode, exportCompleteBackup, importBackupFromFile, savePinCode } from '../../src/services/securityService';
+import { Button, Card, CardHeader, Input, ListGroup, ListRow, Segmented, useConfirm, useLang, useToast } from '../../src/ui';
 
-export default function SettingsModalScreen() {
-  const router = useRouter();
-  const {
-    state,
-    tr,
-    updateSettings,
-    replaceFullState,
-    lockApp,
-  } = useApp();
+function isValidTimeZone(tz: string) {
+  try {
+    new Intl.DateTimeFormat('en', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
+export default function SettingsScreen() {
+  const { state, updateSettings, replaceFullState, lockApp } = useApp();
+  const { lang, L } = useLang();
+  const toast = useToast();
+  const confirm = useConfirm();
   const s = state.settings;
-  const lang = s.language;
 
+  const [profileName, setProfileName] = useState(s.profileName || '');
   const [timezone, setTimezone] = useState(s.timezone || 'Europe/Ljubljana');
   const [startWeight, setStartWeight] = useState(String(s.startingWeightKg));
   const [goalWeight, setGoalWeight] = useState(String(s.goalWeightKg));
+  const [errors, setErrors] = useState<{ tz?: string; weight?: string; pin?: string }>({});
+  const [savingGeneral, setSavingGeneral] = useState(false);
   const [newPin, setNewPin] = useState('');
-  const [statusMessage, setStatusMessage] = useState('');
+  const [busy, setBusy] = useState<'pin' | 'export' | 'import' | null>(null);
 
-  const handleSaveGeneral = async () => {
+  const generalDirty =
+    profileName !== (s.profileName || '') ||
+    timezone !== (s.timezone || 'Europe/Ljubljana') ||
+    startWeight !== String(s.startingWeightKg) ||
+    goalWeight !== String(s.goalWeightKg);
+
+  const saveGeneral = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const next: typeof errors = {};
+    if (!isValidTimeZone(timezone.trim())) next.tz = L('Neznan časovni pas. Primer: Europe/Ljubljana', 'Unknown time zone. Example: Europe/Ljubljana');
+    const sw = parseFloat(startWeight.replace(',', '.'));
+    const gw = parseFloat(goalWeight.replace(',', '.'));
+    if (!(sw > 0) || !(gw > 0)) next.weight = L('Teža mora biti pozitivno število.', 'Weight must be a positive number.');
+    setErrors(next);
+    if (Object.keys(next).length) return;
+    setSavingGeneral(true);
     await updateSettings({
-      timezone: timezone.trim() || 'Europe/Ljubljana',
-      startingWeightKg: parseFloat(startWeight) || s.startingWeightKg,
-      goalWeightKg: parseFloat(goalWeight) || s.goalWeightKg,
+      profileName: profileName.trim() || s.profileName,
+      timezone: timezone.trim(),
+      startingWeightKg: sw,
+      goalWeightKg: gw,
     });
-    setStatusMessage(lang === 'sl' ? 'Nastavitve shranjene ✓' : 'Settings saved ✓');
-    setTimeout(() => setStatusMessage(''), 2500);
+    setSavingGeneral(false);
+    toast.success(L('Nastavitve so shranjene.', 'Settings saved.'));
   };
 
-  const handleEnablePin = async () => {
-    if (newPin.trim().length < 4) {
-      setStatusMessage(lang === 'sl' ? 'PIN mora imeti vsaj 4 števke.' : 'PIN must be at least 4 digits.');
+  const enablePin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!/^\d{4,8}$/.test(newPin)) {
+      setErrors((x) => ({ ...x, pin: L('PIN mora imeti 4 do 8 števk.', 'PIN must be 4 to 8 digits.') }));
       return;
     }
-    await savePinCode(newPin.trim());
+    setBusy('pin');
+    await savePinCode(newPin);
     await updateSettings({ pinLockEnabled: true });
+    setBusy(null);
     setNewPin('');
-    setStatusMessage('PIN zaklepanje omogočeno ✓');
+    toast.success(s.pinLockEnabled ? L('PIN je spremenjen.', 'PIN changed.') : L('Zaklepanje s PIN-om je vklopljeno.', 'PIN lock enabled.'));
   };
 
-  const handleDisablePin = async () => {
+  const disablePin = async () => {
+    const ok = await confirm({
+      title: L('Izklopim zaklepanje?', 'Turn off app lock?'),
+      description: L('Aplikacija se bo odprla brez PIN-a.', 'The app will open without a PIN.'),
+      confirmLabel: L('Izklopi', 'Turn off'),
+      tone: 'danger',
+    });
+    if (!ok) return;
     await clearPinCode();
     await updateSettings({ pinLockEnabled: false });
-    setStatusMessage('PIN zaklepanje izklopljeno.');
+    toast.info(L('Zaklepanje s PIN-om je izklopljeno.', 'PIN lock turned off.'));
   };
 
-  const handleExport = async () => {
+  const doExport = async () => {
+    setBusy('export');
     const res = await exportCompleteBackup(state);
-    setStatusMessage(res.message);
+    setBusy(null);
+    if (res.success) toast.success(L('Varnostna kopija je prenesena.', 'Backup downloaded.'));
+    else toast.error(L('Izvoz ni uspel.', 'Export failed.'));
   };
 
-  const handleImport = async () => {
+  const doImport = async () => {
+    const ok = await confirm({
+      title: L('Obnovim iz varnostne kopije?', 'Restore from backup?'),
+      description: L(
+        'Vsi trenutni podatki v aplikaciji bodo zamenjani s podatki iz datoteke. Priporočamo, da najprej izvoziš trenutno stanje.',
+        'All current data will be replaced with the file contents. We recommend exporting your current data first.'
+      ),
+      confirmLabel: L('Izberi datoteko', 'Choose file'),
+      tone: 'danger',
+    });
+    if (!ok) return;
+    setBusy('import');
     const imported = await importBackupFromFile();
-    if (imported) {
-      await replaceFullState(imported);
-      setStatusMessage('Varnostna kopija obnovljena ✓');
+    setBusy(null);
+    if (!imported) {
+      toast.error(L('Datoteka ni veljavna varnostna kopija LBODI ali je bil uvoz preklican.', 'Not a valid LBODI backup, or the import was cancelled.'));
+      return;
     }
+    await replaceFullState(imported);
+    toast.success(L('Podatki so obnovljeni.', 'Data restored.'));
   };
 
   return (
-    <LBODIShell showBackButton subtitle={lang === 'sl' ? 'Nastavitve in zasebnost' : 'Settings & Privacy'}>
-      {statusMessage && (
-        <div className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-gold)] text-[var(--accent-gold)] text-xs font-semibold text-center">
-          {statusMessage}
-        </div>
-      )}
-
-      {/* Theme Mode (Dark / Light / System) */}
-      <section className="lbodi-card thermal-top-edge p-4 space-y-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-gold)] block">
-          {lang === 'sl' ? 'Videz aplikacije' : 'Appearance'}
-        </span>
-        <div className="grid grid-cols-3 gap-2">
-          {(
-            [
-              { id: 'dark', label: lang === 'sl' ? 'Temni' : 'Dark' },
-              { id: 'light', label: lang === 'sl' ? 'Svetli' : 'Light' },
-              { id: 'system', label: lang === 'sl' ? 'Sistem' : 'System' },
-            ] as { id: ThemeMode; label: string }[]
-          ).map((tOpt) => (
-            <button
-              key={tOpt.id}
-              onClick={() => updateSettings({ themeMode: tOpt.id })}
-              className={`py-2.5 rounded-xl text-xs font-semibold border ${
-                (s.themeMode || 'dark') === tOpt.id
-                  ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                  : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-              }`}
-            >
-              {tOpt.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {/* Language & Timezone */}
-      <section className="lbodi-card p-4 space-y-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-gold)] block">
-          {tr('languageLabel')}
-        </span>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            onClick={() => updateSettings({ language: 'sl' })}
-            className={`py-2.5 rounded-xl text-xs font-semibold border ${
-              lang === 'sl'
-                ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-            }`}
-          >
-            SLOVENŠČINA
-          </button>
-          <button
-            onClick={() => updateSettings({ language: 'en' })}
-            className={`py-2.5 rounded-xl text-xs font-semibold border ${
-              lang === 'en'
-                ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-            }`}
-          >
-            ENGLISH
-          </button>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2 pt-2">
+    <AppShell title={L('Nastavitve', 'Settings')} back section={L('Več', 'More')}>
+      <Card>
+        <CardHeader title={L('Jezik', 'Language')} />
+        <div className="mt-4 space-y-5">
           <div>
-            <label className="text-[10px] text-[var(--text-muted)] block mb-1">Časovni pas</label>
-            <input
+            <span className="field-label">{L('Jezik', 'Language')}</span>
+            <Segmented
+              label={L('Jezik', 'Language')}
+              value={lang}
+              onChange={(v) => updateSettings({ language: v })}
+              options={[
+                { value: 'sl', label: 'Slovenščina' },
+                { value: 'en', label: 'English' },
+              ]}
+            />
+          </div>
+        </div>
+      </Card>
+
+      <Card>
+        <form onSubmit={saveGeneral} noValidate>
+          <CardHeader title={L('Profil', 'Profile')} />
+          <div className="mt-4 grid gap-4 sm:grid-cols-2">
+            <Input label={L('Ime', 'Name')} value={profileName} onChange={(e) => setProfileName(e.target.value)} autoComplete="name" />
+            <Input
+              label={L('Časovni pas', 'Time zone')}
               value={timezone}
+              error={errors.tz}
+              hint={L('Določa, kdaj se začne nov dan.', 'Determines when a new day starts.')}
               onChange={(e) => setTimezone(e.target.value)}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
             />
+            <Input type="number" inputMode="decimal" step="0.1" label={L('Začetna teža (kg)', 'Starting weight (kg)')} value={startWeight} error={errors.weight} onChange={(e) => setStartWeight(e.target.value)} />
+            <Input type="number" inputMode="decimal" step="0.1" label={L('Ciljna teža (kg)', 'Goal weight (kg)')} value={goalWeight} onChange={(e) => setGoalWeight(e.target.value)} />
           </div>
-          <div>
-            <label className="text-[10px] text-[var(--text-muted)] block mb-1">Zač. teža (kg)</label>
-            <input
-              value={startWeight}
-              onChange={(e) => setStartWeight(e.target.value)}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
-            />
+          <div className="mt-4 flex justify-end">
+            <Button type="submit" variant="primary" disabled={!generalDirty} loading={savingGeneral}>
+              {L('Shrani', 'Save')}
+            </Button>
           </div>
-          <div>
-            <label className="text-[10px] text-[var(--text-muted)] block mb-1">Ciljna teža (kg)</label>
-            <input
-              value={goalWeight}
-              onChange={(e) => setGoalWeight(e.target.value)}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
-            />
-          </div>
-        </div>
-        <button onClick={handleSaveGeneral} className="w-full py-2.5 rounded-xl lbodi-gold-btn text-xs">
-          {tr('save')}
-        </button>
-      </section>
+        </form>
+      </Card>
 
-      {/* Quick Privacy & Notifications Links */}
-      <section className="lbodi-card p-4 space-y-2">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-gold)] block">
-          Opomniki in AI zasebnost
-        </span>
-        <div className="grid grid-cols-2 gap-2">
-          <button
-            onClick={() => router.push('/modals/notifications' as any)}
-            className="py-2.5 px-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)]"
-          >
-            Urnik obvestil →
-          </button>
-          <button
-            onClick={() => router.push('/modals/ai-assistant' as any)}
-            className="py-2.5 px-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)]"
-          >
-            LBODI AI zasebnost →
-          </button>
-        </div>
-      </section>
-
-      {/* PIN Lock & JSON Backup Vault */}
-      <section className="lbodi-card p-4 space-y-3">
-        <span className="text-xs font-semibold uppercase tracking-wider text-[var(--accent-gold)] block">
-          Varnost in varnostna kopija
-        </span>
-        <div className="flex gap-2">
-          <input
+      <Card>
+        <CardHeader
+          title={L('Zaklepanje aplikacije', 'App lock')}
+          icon="lock"
+          description={L(
+            'PIN skrije tvoje zasebne zapise pred drugimi, ki uporabljajo to napravo. Shranjen je kot zgoščena vrednost.',
+            'A PIN hides your private entries from others using this device. It is stored as a salted hash.'
+          )}
+        />
+        <form onSubmit={enablePin} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-start" noValidate>
+          <Input
+            className="flex-1"
             type="password"
+            inputMode="numeric"
+            autoComplete="new-password"
+            maxLength={8}
+            label={s.pinLockEnabled ? L('Nov PIN', 'New PIN') : L('PIN (4–8 števk)', 'PIN (4–8 digits)')}
             value={newPin}
-            onChange={(e) => setNewPin(e.target.value)}
-            placeholder="Nastavi 4–8 mestno PIN kodo..."
-            className="flex-1 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2 text-xs text-[var(--text-main)]"
+            error={errors.pin}
+            onChange={(e) => {
+              setNewPin(e.target.value.replace(/\D/g, ''));
+              setErrors((x) => ({ ...x, pin: undefined }));
+            }}
           />
-          <button onClick={handleEnablePin} className="px-3.5 rounded-xl lbodi-gold-btn text-xs">
-            Nastavi PIN
-          </button>
-        </div>
-
-        {s.pinLockEnabled && (
-          <div className="flex gap-2">
-            <button
-              onClick={lockApp}
-              className="flex-1 py-2 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs text-[var(--accent-gold)]"
-            >
-              Zakleni zdaj
-            </button>
-            <button
-              onClick={handleDisablePin}
-              className="flex-1 py-2 rounded-xl bg-red-900/25 border border-red-400/30 text-xs text-red-300"
-            >
-              Izklopi PIN
-            </button>
+          <Button type="submit" variant="primary" className="sm:mt-[26px]" loading={busy === 'pin'}>
+            {s.pinLockEnabled ? L('Spremeni PIN', 'Change PIN') : L('Vklopi zaklepanje', 'Enable lock')}
+          </Button>
+        </form>
+        {s.pinLockEnabled ? (
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
+            <Button variant="outline" icon="lock" onClick={lockApp}>
+              {L('Zakleni zdaj', 'Lock now')}
+            </Button>
+            <Button variant="danger-ghost" onClick={disablePin}>
+              {L('Izklopi zaklepanje', 'Turn off lock')}
+            </Button>
           </div>
-        )}
+        ) : null}
+      </Card>
 
-        <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border-subtle)]">
-          <button
-            onClick={handleExport}
-            className="py-2.5 px-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--accent-gold)]"
-          >
-            Izvozi vse podatke (JSON)
-          </button>
-          <button
-            onClick={handleImport}
-            className="py-2.5 px-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs font-semibold text-[var(--text-main)]"
-          >
-            Uvozi varnostno kopijo
-          </button>
+      <Card>
+        <CardHeader
+          title={L('Podatki in varnostna kopija', 'Data & backup')}
+          icon="database"
+          description={L('Vsi podatki so shranjeni samo na tej napravi. Redno izvozi varnostno kopijo.', 'All data lives only on this device. Export a backup regularly.')}
+        />
+        <div className="mt-4 flex flex-wrap gap-2">
+          <Button variant="outline" icon="download" onClick={doExport} loading={busy === 'export'}>
+            {L('Izvozi (JSON)', 'Export (JSON)')}
+          </Button>
+          <Button variant="outline" icon="upload" onClick={doImport} loading={busy === 'import'}>
+            {L('Obnovi iz kopije', 'Restore from backup')}
+          </Button>
         </div>
-      </section>
-    </LBODIShell>
+      </Card>
+
+      <ListGroup>
+        <ListRow href="/modals/notifications" icon="bell" title={L('Obvestila in opomniki', 'Notifications & reminders')} />
+        <ListRow href="/modals/ai-assistant" icon="sparkles" title={L('LBODI AI in zasebnost', 'LBODI AI & privacy')} />
+      </ListGroup>
+    </AppShell>
   );
 }

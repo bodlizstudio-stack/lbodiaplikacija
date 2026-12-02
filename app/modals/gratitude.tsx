@@ -1,134 +1,112 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Platform } from 'react-native';
-import * as ImagePicker from 'expo-image-picker';
+import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell, CrossIcon } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
+import { VaultImage } from '../../src/components/VaultImage';
 import { GratitudeCategory, GratitudeEntry } from '../../src/types';
-import {
-  deleteVaultMedia,
-  resolveVaultMediaUrl,
-  saveMediaFileToVault,
-  saveNativeUriToVault,
-} from '../../src/services/videoVaultService';
+import { deleteVaultMedia, saveMediaFileToVault } from '../../src/services/videoVaultService';
+import { Badge, Button, Card, CardHeader, ChipGroup, EmptyState, Icon, Input, Segmented, Textarea, cx, useConfirm, useLang, useToast } from '../../src/ui';
 
-const GRATITUDE_CATEGORIES: { id: GratitudeCategory; sl: string; en: string }[] = [
+const CATEGORIES: { id: GratitudeCategory; sl: string; en: string }[] = [
   { id: 'faith', sl: 'Vera', en: 'Faith' },
   { id: 'family', sl: 'Družina', en: 'Family' },
   { id: 'health', sl: 'Zdravje', en: 'Health' },
   { id: 'friends', sl: 'Prijatelji', en: 'Friends' },
   { id: 'opportunities', sl: 'Priložnosti', en: 'Opportunities' },
   { id: 'growth', sl: 'Osebna rast', en: 'Growth' },
-  { id: 'small_joys', sl: 'Majhne radosti', en: 'Small Joys' },
+  { id: 'small_joys', sl: 'Majhne radosti', en: 'Small joys' },
   { id: 'other', sl: 'Drugo', en: 'Other' },
 ];
-
-function VaultPhotoPreview({ uri }: { uri: string }) {
-  const [url, setUrl] = useState('');
-  useEffect(() => {
-    let active = true;
-    resolveVaultMediaUrl(uri).then((u) => {
-      if (active) setUrl(u);
-    });
-    return () => {
-      active = false;
-    };
-  }, [uri]);
-  if (!url) return null;
-  return (
-    <img
-      src={url}
-      alt="Gratitude"
-      className="w-full max-h-56 object-cover rounded-xl border border-[var(--border-subtle)]"
-    />
-  );
-}
+const MAX_BYTES = 15 * 1024 * 1024;
+type Tab = 'write' | 'history' | 'monthly';
 
 export default function GratitudeModalScreen() {
-  const {
-    state,
-    todayDateStr,
-    saveGratitudeEntry,
-    deleteGratitudeEntry,
-    toggleGratitudeFavorite,
-  } = useApp();
-
-  const lang = state.settings.language;
+  const { state, todayDateStr, saveGratitudeEntry, deleteGratitudeEntry, toggleGratitudeFavorite } = useApp();
+  const { L } = useLang();
+  const toast = useToast();
+  const confirm = useConfirm();
   const entries = state.gratitudeEntries || [];
-  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
 
-  const [tab, setTab] = useState<'write' | 'history' | 'monthly'>('write');
-  const [editingId, setEditingId] = useState<string | undefined>();
+  const [tab, setTab] = useState<Tab>('write');
+  const [editingId, setEditingId] = useState<string>();
   const [entryDate, setEntryDate] = useState(todayDateStr);
   const [mainText, setMainText] = useState('');
   const [blessings, setBlessings] = useState<string[]>(['', '', '']);
   const [dailyPrayer, setDailyPrayer] = useState('');
   const [category, setCategory] = useState<GratitudeCategory>('faith');
-  const [photoUri, setPhotoUri] = useState<string | undefined>();
-  const [savedToast, setSavedToast] = useState('');
+  const [photoUri, setPhotoUri] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [saving, setSaving] = useState(false);
+  const [uploading, setUploading] = useState(false);
 
-  // History filters
-  const [searchQuery, setSearchQuery] = useState('');
+  const [query, setQuery] = useState('');
   const [catFilter, setCatFilter] = useState<GratitudeCategory | 'all'>('all');
-  const [onlyFavorites, setOnlyFavorites] = useState(false);
-  const [selectedDetail, setSelectedDetail] = useState<GratitudeEntry | null>(null);
+  const [onlyFav, setOnlyFav] = useState(false);
 
-  // "Spomni se svojih blagoslovov" — picks a real entry only if one exists
-  const randomPastEntry = useMemo(() => {
+  const catLabel = (id: string) => {
+    const c = CATEGORIES.find((x) => x.id === id);
+    return c ? L(c.sl, c.en) : id;
+  };
+
+  // "Remember your blessings": a real past entry, rotating daily.
+  const remembered = useMemo(() => {
     const past = entries.filter((e) => e.date !== todayDateStr);
-    const pool = past.length > 0 ? past : entries;
-    if (pool.length === 0) return null;
-    const daySeed = Number(todayDateStr.replace(/-/g, '')) || 0;
-    return pool[daySeed % pool.length];
+    if (!past.length) return null;
+    const seed = Number(todayDateStr.replace(/-/g, '')) || 0;
+    return past[seed % past.length];
   }, [entries, todayDateStr]);
 
-  const handleWebPhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const vaultUri = await saveMediaFileToVault(file, 'gratitude');
-    setPhotoUri(vaultUri);
-  };
-
-  const handlePickPhoto = async () => {
-    if (Platform.OS === 'web' && fileInputRef.current) {
-      fileInputRef.current.click();
-      return;
-    }
-    try {
-      const res = await ImagePicker.launchImageLibraryAsync({
-        mediaTypes: ['images'],
-        quality: 0.85,
-      });
-      if (!res.canceled && res.assets?.[0]) {
-        const uri = await saveNativeUriToVault(res.assets[0].uri, 'gratitude');
-        setPhotoUri(uri);
-      }
-    } catch {}
-  };
-
-  const handleSave = async () => {
-    const cleanBlessings = blessings.map((b) => b.trim()).filter(Boolean);
-    if (!mainText.trim() && cleanBlessings.length === 0) return;
-
-    await saveGratitudeEntry({
-      id: editingId,
-      date: entryDate || todayDateStr,
-      mainText: mainText.trim() || cleanBlessings[0] || '',
-      threeBlessings: cleanBlessings,
-      dailyPrayer: dailyPrayer.trim() || undefined,
-      category,
-      photoUri,
-      isFavorite: editingId
-        ? Boolean(entries.find((e) => e.id === editingId)?.isFavorite)
-        : false,
-    });
-
+  const reset = () => {
     setEditingId(undefined);
+    setEntryDate(todayDateStr);
     setMainText('');
     setBlessings(['', '', '']);
     setDailyPrayer('');
+    setCategory('faith');
     setPhotoUri(undefined);
-    setSavedToast(lang === 'sl' ? 'Zapis hvaležnosti shranjen ✓' : 'Gratitude saved ✓');
-    setTimeout(() => setSavedToast(''), 2500);
+    setError(undefined);
+  };
+
+  const pickPhoto = async (file?: File) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return;
+    if (file.size > MAX_BYTES) {
+      toast.error(L('Slika je večja od 15 MB.', 'The image is larger than 15 MB.'));
+      return;
+    }
+    setUploading(true);
+    try {
+      setPhotoUri(await saveMediaFileToVault(file, 'gratitude'));
+    } catch {
+      toast.error(L('Slike ni bilo mogoče shraniti.', 'Could not save the image.'));
+    }
+    setUploading(false);
+  };
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = blessings.map((b) => b.trim()).filter(Boolean);
+    if (!mainText.trim() && clean.length === 0) {
+      setError(L('Zapiši vsaj eno stvar, za katero si hvaležen.', 'Write at least one thing you are grateful for.'));
+      return;
+    }
+    setSaving(true);
+    const prev = editingId ? entries.find((x) => x.id === editingId) : undefined;
+    await saveGratitudeEntry({
+      id: editingId,
+      date: entryDate || todayDateStr,
+      mainText: mainText.trim() || clean[0] || '',
+      threeBlessings: clean,
+      dailyPrayer: dailyPrayer.trim() || undefined,
+      category,
+      photoUri,
+      isFavorite: Boolean(prev?.isFavorite),
+    });
+    // Photo replaced or removed while editing → free the old blob.
+    if (prev?.photoUri && prev.photoUri !== photoUri) deleteVaultMedia(prev.photoUri).catch(() => undefined);
+    setSaving(false);
+    toast.success(editingId ? L('Spremembe so shranjene.', 'Changes saved.') : L('Zapis hvaležnosti je shranjen.', 'Gratitude entry saved.'));
+    reset();
   };
 
   const startEdit = (item: GratitudeEntry) => {
@@ -141,23 +119,32 @@ export default function GratitudeModalScreen() {
     setDailyPrayer(item.dailyPrayer || '');
     setCategory(item.category);
     setPhotoUri(item.photoUri);
-    setSelectedDetail(null);
+    setError(undefined);
     setTab('write');
+    if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleDelete = async (item: GratitudeEntry) => {
-    if (item.photoUri) await deleteVaultMedia(item.photoUri);
+  const remove = async (item: GratitudeEntry) => {
+    const ok = await confirm({
+      title: L('Izbrišem zapis hvaležnosti?', 'Delete gratitude entry?'),
+      description: L('Zapis in priložena slika bosta trajno izbrisana.', 'The entry and its attached photo will be permanently deleted.'),
+      confirmLabel: L('Izbriši', 'Delete'),
+      tone: 'danger',
+    });
+    if (!ok) return;
+    if (item.photoUri) await deleteVaultMedia(item.photoUri).catch(() => undefined);
     await deleteGratitudeEntry(item.id);
-    if (selectedDetail?.id === item.id) setSelectedDetail(null);
+    if (editingId === item.id) reset();
+    toast.info(L('Zapis je izbrisan.', 'Entry deleted.'));
   };
 
-  const filteredEntries = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
     return [...entries]
       .sort((a, b) => b.date.localeCompare(a.date))
       .filter((e) => {
         if (catFilter !== 'all' && e.category !== catFilter) return false;
-        if (onlyFavorites && !e.isFavorite) return false;
+        if (onlyFav && !e.isFavorite) return false;
         if (!q) return true;
         return (
           e.mainText.toLowerCase().includes(q) ||
@@ -166,378 +153,241 @@ export default function GratitudeModalScreen() {
           e.date.includes(q)
         );
       });
-  }, [entries, searchQuery, catFilter, onlyFavorites]);
+  }, [entries, query, catFilter, onlyFav]);
 
-  const currentMonthPrefix = todayDateStr.slice(0, 7);
-  const monthlyEntries = useMemo(
-    () => entries.filter((e) => e.date.startsWith(currentMonthPrefix)),
-    [entries, currentMonthPrefix]
+  const month = todayDateStr.slice(0, 7);
+  const monthly = useMemo(() => entries.filter((e) => e.date.startsWith(month)).sort((a, b) => b.date.localeCompare(a.date)), [entries, month]);
+  const monthlyByCat = useMemo(() => {
+    const m: Record<string, number> = {};
+    monthly.forEach((e) => (m[e.category] = (m[e.category] || 0) + 1));
+    return Object.entries(m).sort((a, b) => b[1] - a[1]);
+  }, [monthly]);
+  const monthName = new Date(todayDateStr + 'T12:00:00').toLocaleDateString(L('sl-SI', 'en-GB'), { month: 'long', year: 'numeric' });
+
+  const renderEntry = (item: GratitudeEntry) => (
+    <li key={item.id} className="card p-4 sm:p-5">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="tabular text-sm font-medium text-fg">{item.date}</span>
+          <Badge>{catLabel(item.category)}</Badge>
+        </div>
+        <div className="-mr-1.5 -mt-1 flex shrink-0">
+          <button
+            type="button"
+            aria-pressed={!!item.isFavorite}
+            aria-label={item.isFavorite ? L('Odstrani iz priljubljenih', 'Remove from favorites') : L('Dodaj med priljubljene', 'Add to favorites')}
+            onClick={() => toggleGratitudeFavorite(item.id)}
+            className={cx('btn btn-sm btn-ghost btn-icon', item.isFavorite && 'text-accent-text')}
+          >
+            <Icon name="star" size={15} filled={!!item.isFavorite} />
+          </button>
+          <Button size="sm" variant="ghost" iconOnly icon="pencil" aria-label={L('Uredi', 'Edit')} onClick={() => startEdit(item)} />
+          <Button size="sm" variant="ghost" iconOnly icon="trash-2" aria-label={L('Izbriši', 'Delete')} onClick={() => remove(item)} />
+        </div>
+      </div>
+      <p className="mt-2 text-sm leading-relaxed text-fg">{item.mainText}</p>
+      {item.threeBlessings.filter((b) => b !== item.mainText).length > 0 ? (
+        <ul className="mt-2 space-y-1 text-sm text-fg-2">
+          {item.threeBlessings
+            .filter((b) => b !== item.mainText)
+            .map((b, i) => (
+              <li key={i} className="flex gap-2">
+                <Icon name="heart" size={14} className="mt-0.5 shrink-0 text-accent-text" />
+                {b}
+              </li>
+            ))}
+        </ul>
+      ) : null}
+      {item.dailyPrayer ? <p className="scripture mt-3 border-l-2 border-accent/40 pl-3 text-sm text-fg-2">{item.dailyPrayer}</p> : null}
+      {item.photoUri ? <VaultImage uri={item.photoUri} alt={L('Priložena slika', 'Attached photo')} className="mt-3 max-h-64 w-full rounded-lg border border-line object-cover" /> : null}
+    </li>
   );
 
   return (
-    <LBODIShell
-      showBackButton
-      subtitle={
-        lang === 'sl'
-          ? 'Vsak dan prepoznaj blagoslove, ki ti jih daje Bog.'
-          : 'Recognize God’s daily blessings.'
-      }
+    <AppShell
+      title={L('Hvaležnost', 'Gratitude')}
+      description={L('Vsak dan prepoznaj blagoslove, ki ti jih daje Bog.', 'Recognize the blessings God gives you every day.')}
+      back
+      section={L('Vera', 'Faith')}
     >
-      {Platform.OS === 'web' && (
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handleWebPhotoSelect}
-          style={{ display: 'none' }}
-        />
-      )}
+      <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { pickPhoto(e.target.files?.[0]); e.target.value = ''; }} />
 
-      {/* Header */}
-      <section className="lbodi-card thermal-top-edge p-4 sm:p-5 space-y-3">
-        <div className="flex items-center gap-2 text-[var(--accent-gold)]">
-          <CrossIcon size={14} />
-          <span className="text-[11px] font-semibold uppercase tracking-[0.14em]">
-            {lang === 'sl' ? 'Duhovni dnevnik' : 'Spiritual Diary'}
-          </span>
-        </div>
-        <h1 className="font-sacred text-3xl font-semibold text-[var(--text-main)]">
-          {lang === 'sl' ? 'Hvaležnost Gospodu' : 'Gratitude to God'}
-        </h1>
-        <p className="text-xs text-[var(--text-muted)]">
-          {lang === 'sl'
-            ? 'Vsak dan prepoznaj blagoslove, ki ti jih daje Bog.'
-            : 'Recognize the daily blessings God gives you.'}
-        </p>
+      <Segmented
+        label={L('Pogled', 'View')}
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'write', label: editingId ? L('Urejanje', 'Editing') : L('Nov zapis', 'New entry') },
+          { value: 'history', label: L('Zgodovina', 'History'), count: entries.length },
+          { value: 'monthly', label: L('Ta mesec', 'This month') },
+        ]}
+      />
 
-        <div className="grid grid-cols-3 gap-1.5 pt-1">
-          {[
-            { id: 'write', label: lang === 'sl' ? 'Nov zapis' : 'Daily Entry' },
-            { id: 'history', label: lang === 'sl' ? `Zgodovina (${entries.length})` : `History (${entries.length})` },
-            { id: 'monthly', label: lang === 'sl' ? 'Mesečni pogled' : 'Monthly' },
-          ].map((tItem) => (
-            <button
-              key={tItem.id}
-              onClick={() => setTab(tItem.id as any)}
-              className={`py-2 rounded-xl text-xs font-semibold border ${
-                tab === tItem.id
-                  ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                  : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-              }`}
-            >
-              {tItem.label}
-            </button>
-          ))}
-        </div>
-      </section>
+      {tab === 'write' ? (
+        <>
+          {remembered && !editingId ? (
+            <Card>
+              <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-wide text-fg-3">
+                <Icon name="history" size={14} />
+                {L('Spomni se svojih blagoslovov', 'Remember your blessings')} · <span className="tabular normal-case">{remembered.date}</span>
+              </div>
+              <p className="scripture mt-2 text-lg text-fg">{remembered.mainText}</p>
+            </Card>
+          ) : null}
 
-      {savedToast && (
-        <div className="p-2.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs text-center font-medium">
-          {savedToast}
-        </div>
-      )}
+          <Card>
+            <form onSubmit={save} noValidate className="space-y-5">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+                <CardHeader title={editingId ? L('Uredi zapis', 'Edit entry') : L('Za kaj si danes hvaležen Bogu?', 'What are you grateful to God for today?')} />
+                <Input type="date" aria-label={L('Datum', 'Date')} value={entryDate} max={todayDateStr} onChange={(e) => setEntryDate(e.target.value)} className="sm:w-44" />
+              </div>
+              <Textarea
+                aria-label={L('Zapis hvaležnosti', 'Gratitude entry')}
+                rows={4}
+                value={mainText}
+                error={error}
+                placeholder={L('Danes sem hvaležen za …', 'Today I am thankful for …')}
+                onChange={(e) => {
+                  setMainText(e.target.value);
+                  setError(undefined);
+                }}
+              />
+              <ChipGroup label={L('Področje', 'Category')} value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c.id, label: L(c.sl, c.en) }))} />
+              <div>
+                <span className="field-label">
+                  {L('Trije blagoslovi', 'Three blessings')} <span className="ml-1 font-normal text-fg-3">{L('neobvezno', 'optional')}</span>
+                </span>
+                <div className="space-y-2">
+                  {blessings.map((val, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <span className="tabular w-5 shrink-0 text-right text-sm text-fg-3">{idx + 1}.</span>
+                      <input
+                        className="input"
+                        aria-label={L(`Blagoslov ${idx + 1}`, `Blessing ${idx + 1}`)}
+                        value={val}
+                        onChange={(e) => setBlessings((b) => b.map((x, i) => (i === idx ? e.target.value : x)))}
+                      />
+                    </div>
+                  ))}
+                </div>
+                <Button size="sm" variant="ghost" icon="plus" className="mt-2" onClick={() => setBlessings((b) => [...b, ''])}>
+                  {L('Dodaj vrstico', 'Add row')}
+                </Button>
+              </div>
+              <Textarea
+                label={L('Moja današnja molitev', 'My prayer today')}
+                optionalLabel={L('neobvezno', 'optional')}
+                rows={2}
+                placeholder={L('Gospod, hvala Ti za …', 'Lord, thank You for …')}
+                value={dailyPrayer}
+                onChange={(e) => setDailyPrayer(e.target.value)}
+              />
+              <div>
+                <span className="field-label">
+                  {L('Slika', 'Photo')} <span className="ml-1 font-normal text-fg-3">{L('neobvezno, ostane na napravi', 'optional, stays on device')}</span>
+                </span>
+                {photoUri ? (
+                  <div className="relative">
+                    <VaultImage uri={photoUri} alt={L('Izbrana slika', 'Selected photo')} className="max-h-64 w-full rounded-lg border border-line object-cover" />
+                    <Button size="sm" variant="secondary" icon="x" className="absolute right-2 top-2" onClick={() => setPhotoUri(undefined)}>
+                      {L('Odstrani', 'Remove')}
+                    </Button>
+                  </div>
+                ) : (
+                  <Button variant="outline" icon="image-plus" loading={uploading} onClick={() => fileRef.current?.click()}>
+                    {L('Priloži sliko', 'Attach photo')}
+                  </Button>
+                )}
+              </div>
+              <div className="flex justify-end gap-2">
+                {editingId ? (
+                  <Button variant="ghost" onClick={reset}>
+                    {L('Prekliči', 'Cancel')}
+                  </Button>
+                ) : null}
+                <Button type="submit" variant="primary" loading={saving}>
+                  {editingId ? L('Shrani spremembe', 'Save changes') : L('Shrani', 'Save')}
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </>
+      ) : null}
 
-      {/* Spomni se svojih blagoslovov */}
-      {randomPastEntry && (
-        <section className="lbodi-card p-4 border-[var(--border-gold)] space-y-1.5">
-          <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-gold)]">
-            {lang === 'sl'
-              ? `Spomni se svojih blagoslovov (${randomPastEntry.date})`
-              : `Remember Your Blessings (${randomPastEntry.date})`}
-          </span>
-          <p className="font-sacred italic text-lg text-[var(--text-main)]">
-            &ldquo;{randomPastEntry.mainText}&rdquo;
-          </p>
-        </section>
-      )}
-
-      {/* WRITE TAB */}
-      {tab === 'write' && (
-        <section className="lbodi-card p-4 sm:p-5 space-y-3.5">
-          <div className="flex justify-between items-center gap-2">
-            <label className="text-sm font-semibold text-[var(--text-main)]">
-              {lang === 'sl' ? 'Za kaj si danes hvaležen Bogu?' : 'What are you grateful to God for today?'}
-            </label>
-            <input
-              type="date"
-              value={entryDate}
-              onChange={(e) => setEntryDate(e.target.value)}
-              className="rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] px-2 py-1 text-xs text-[var(--text-main)]"
-            />
-          </div>
-
-          <textarea
-            value={mainText}
-            onChange={(e) => setMainText(e.target.value)}
-            rows={3}
-            placeholder={
-              lang === 'sl'
-                ? 'Danes sem hvaležen Bogu za svojo družino, zdravje in možnost, da napredujem...'
-                : 'Today I am thankful to God for...'
-            }
-            className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-3 text-xs text-[var(--text-main)]"
-          />
-
-          {/* Category */}
-          <div>
-            <span className="text-[11px] font-medium text-[var(--accent-gold)] block mb-1.5">
-              {lang === 'sl' ? 'Kategorija (opcijsko)' : 'Category (optional)'}
-            </span>
-            <div className="flex flex-wrap gap-1.5">
-              {GRATITUDE_CATEGORIES.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => setCategory(c.id)}
-                  className={`px-2.5 py-1 rounded-lg text-[11px] border ${
-                    category === c.id
-                      ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent font-semibold'
-                      : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {lang === 'sl' ? c.sl : c.en}
+      {tab === 'history' ? (
+        <>
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" />
+                <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={L('Išči po zapisih in molitvah', 'Search entries and prayers')} aria-label={L('Išči', 'Search')} className="input pl-9" />
+              </div>
+              <button type="button" aria-pressed={onlyFav} className="chip h-10" onClick={() => setOnlyFav((v) => !v)}>
+                <Icon name="star" size={14} filled={onlyFav} />
+                <span className="hidden sm:inline">{L('Priljubljeni', 'Favorites')}</span>
+              </button>
+            </div>
+            <div role="radiogroup" aria-label={L('Področje', 'Category')} className="no-scrollbar -mx-4 flex gap-1.5 overflow-x-auto px-4 md:mx-0 md:flex-wrap md:px-0">
+              <button type="button" role="radio" aria-checked={catFilter === 'all'} className="chip shrink-0" onClick={() => setCatFilter('all')}>
+                {L('Vse', 'All')}
+              </button>
+              {CATEGORIES.map((c) => (
+                <button key={c.id} type="button" role="radio" aria-checked={catFilter === c.id} className="chip shrink-0" onClick={() => setCatFilter(c.id)}>
+                  {L(c.sl, c.en)}
                 </button>
               ))}
             </div>
           </div>
-
-          {/* Three Blessings (optional, flexible) */}
-          <div className="space-y-2 pt-1">
-            <div className="flex items-center justify-between">
-              <span className="text-[11px] font-medium text-[var(--accent-olive)]">
-                {lang === 'sl' ? 'Danes sem hvaležen za ... (opcijsko)' : 'Today I am grateful for...'}
-              </span>
-              <button
-                onClick={() => setBlessings([...blessings, ''])}
-                className="text-[11px] text-[var(--accent-gold)] font-medium"
-              >
-                + {lang === 'sl' ? 'Dodaj vrstico' : 'Add row'}
-              </button>
-            </div>
-            {blessings.map((val, idx) => (
-              <input
-                key={idx}
-                value={val}
-                onChange={(e) => {
-                  const next = [...blessings];
-                  next[idx] = e.target.value;
-                  setBlessings(next);
-                }}
-                placeholder={`${idx + 1}. ...`}
-                className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-main)]"
+          {filtered.length === 0 ? (
+            <Card>
+              <EmptyState
+                icon="hand-heart"
+                title={entries.length ? L('Ni zadetkov', 'No matches') : L('Še ni zapisov hvaležnosti', 'No gratitude entries yet')}
+                action={
+                  entries.length ? null : (
+                    <Button variant="primary" onClick={() => setTab('write')}>
+                      {L('Napiši prvi zapis', 'Write the first entry')}
+                    </Button>
+                  )
+                }
               />
-            ))}
-          </div>
+            </Card>
+          ) : (
+            <ul className="space-y-3">
+              {filtered.map(renderEntry)}
+            </ul>
+          )}
+        </>
+      ) : null}
 
-          {/* Daily Prayer (optional) */}
-          <div>
-            <label className="text-[11px] font-medium text-[var(--accent-gold)] block mb-1">
-              {lang === 'sl' ? 'Moja današnja molitev (opcijsko)' : 'My Prayer Today (optional)'}
-            </label>
-            <textarea
-              value={dailyPrayer}
-              onChange={(e) => setDailyPrayer(e.target.value)}
-              rows={2}
-              placeholder={
-                lang === 'sl'
-                  ? 'Gospod, hvala Ti za...'
-                  : 'Lord, thank You for...'
-              }
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
-            />
-          </div>
-
-          {/* Optional Photo */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <button
-                onClick={handlePickPhoto}
-                className="px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-main)] flex items-center gap-1.5"
-              >
-                <span className="material-symbols-outlined text-sm text-[var(--accent-gold)]">
-                  add_a_photo
-                </span>
-                <span>{lang === 'sl' ? 'Priloži zasebno sliko (opcijsko)' : 'Attach Photo'}</span>
-              </button>
-              {photoUri && (
-                <button
-                  onClick={() => setPhotoUri(undefined)}
-                  className="text-xs text-red-400"
-                >
-                  {lang === 'sl' ? 'Odstrani sliko' : 'Remove'}
-                </button>
-              )}
-            </div>
-            {photoUri && <VaultPhotoPreview uri={photoUri} />}
-          </div>
-
-          <button onClick={handleSave} className="w-full py-3 rounded-xl lbodi-gold-btn text-sm">
-            {editingId
-              ? lang === 'sl'
-                ? 'Shrani spremembe'
-                : 'Save Changes'
-              : lang === 'sl'
-              ? 'Shrani hvaležnost Bogu'
-              : 'Save Gratitude Entry'}
-          </button>
-        </section>
-      )}
-
-      {/* HISTORY TAB */}
-      {tab === 'history' && (
-        <section className="space-y-3">
-          <div className="flex gap-2">
-            <input
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={lang === 'sl' ? 'Išči po zapisih in molitvah...' : 'Search gratitude...'}
-              className="flex-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] px-3 py-2 text-xs text-[var(--text-main)]"
-            />
-            <button
-              onClick={() => setOnlyFavorites(!onlyFavorites)}
-              className={`px-3 rounded-xl border text-xs ${
-                onlyFavorites
-                  ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent font-semibold'
-                  : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-muted)]'
-              }`}
-            >
-              ★
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            <button
-              onClick={() => setCatFilter('all')}
-              className={`px-2.5 py-1 rounded-lg text-[11px] border ${
-                catFilter === 'all'
-                  ? 'bg-[var(--bg-elevated)] border-[var(--border-gold)] text-[var(--accent-gold)]'
-                  : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
-              }`}
-            >
-              {lang === 'sl' ? 'Vse' : 'All'}
-            </button>
-            {GRATITUDE_CATEGORIES.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => setCatFilter(c.id)}
-                className={`px-2.5 py-1 rounded-lg text-[11px] border ${
-                  catFilter === c.id
-                    ? 'bg-[var(--bg-elevated)] border-[var(--border-gold)] text-[var(--accent-gold)]'
-                    : 'border-[var(--border-subtle)] text-[var(--text-muted)]'
-                }`}
-              >
-                {lang === 'sl' ? c.sl : c.en}
-              </button>
-            ))}
-          </div>
-
-          {filteredEntries.map((item) => {
-            const catObj = GRATITUDE_CATEGORIES.find((c) => c.id === item.category);
-            return (
-              <article key={item.id} className="lbodi-card p-4 space-y-2">
-                <div className="flex justify-between items-start gap-2">
-                  <div
-                    onClick={() => setSelectedDetail(item)}
-                    className="cursor-pointer min-w-0"
-                  >
-                    <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent-gold)]">
-                      {item.date} • {catObj ? (lang === 'sl' ? catObj.sl : catObj.en) : item.category}
-                    </span>
-                    <p className="text-sm text-[var(--text-main)] mt-1">{item.mainText}</p>
-                  </div>
-                  <div className="flex items-center gap-1 flex-shrink-0">
-                    <button onClick={() => toggleGratitudeFavorite(item.id)}>
-                      <span
-                        className="material-symbols-outlined text-base text-[var(--accent-gold)]"
-                        style={item.isFavorite ? { fontVariationSettings: "'FILL' 1" } : undefined}
-                      >
-                        star
-                      </span>
-                    </button>
-                    <button onClick={() => startEdit(item)}>
-                      <span className="material-symbols-outlined text-base text-[var(--text-muted)]">
-                        edit
-                      </span>
-                    </button>
-                    <button onClick={() => handleDelete(item)}>
-                      <span className="material-symbols-outlined text-base text-red-400">
-                        delete
-                      </span>
-                    </button>
-                  </div>
-                </div>
-                {item.threeBlessings.length > 0 && (
-                  <ul className="text-xs text-[var(--text-muted)] space-y-0.5 pl-3 list-disc">
-                    {item.threeBlessings.map((b, i) => (
-                      <li key={i}>{b}</li>
-                    ))}
-                  </ul>
-                )}
-                {item.dailyPrayer && (
-                  <p className="text-xs italic text-[var(--accent-olive)] bg-[var(--bg-lowest)] p-2.5 rounded-xl">
-                    {item.dailyPrayer}
-                  </p>
-                )}
-                {item.photoUri && <VaultPhotoPreview uri={item.photoUri} />}
-              </article>
-            );
-          })}
-        </section>
-      )}
-
-      {/* MONTHLY REFLECTION TAB */}
-      {tab === 'monthly' && (
-        <section className="lbodi-card p-5 space-y-3">
-          <h3 className="font-sacred text-2xl font-semibold text-[var(--text-main)]">
-            {lang === 'sl'
-              ? 'Kateri blagoslovi so najbolj zaznamovali ta mesec?'
-              : 'Which blessings defined this month?'}
-          </h3>
-          <p className="text-xs text-[var(--text-muted)]">
-            {lang === 'sl'
-              ? `V mesecu ${currentMonthPrefix} imaš shranjenih ${monthlyEntries.length} zapisov hvaležnosti.`
-              : `Recorded ${monthlyEntries.length} gratitude entries in ${currentMonthPrefix}.`}
-          </p>
-          {monthlyEntries.map((m) => (
-            <div
-              key={m.id}
-              className="p-3 rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] text-xs space-y-1"
-            >
-              <span className="font-semibold text-[var(--accent-gold)]">{m.date}</span>
-              <p className="text-[var(--text-main)]">{m.mainText}</p>
-            </div>
-          ))}
-        </section>
-      )}
-
-      {/* Detail Modal */}
-      {selectedDetail && (
-        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="w-full max-w-md lbodi-card p-5 space-y-3 max-h-[85vh] overflow-y-auto">
-            <div className="flex justify-between items-center">
-              <span className="text-xs font-semibold text-[var(--accent-gold)]">
-                {selectedDetail.date}
-              </span>
-              <button onClick={() => setSelectedDetail(null)}>
-                <span className="material-symbols-outlined">close</span>
-              </button>
-            </div>
-            <p className="text-sm text-[var(--text-main)] leading-relaxed">
-              {selectedDetail.mainText}
+      {tab === 'monthly' ? (
+        <>
+          <Card>
+            <CardHeader title={L('Kateri blagoslovi so zaznamovali ta mesec?', 'Which blessings defined this month?')} description={monthName} />
+            <p className="mt-4 text-sm text-fg-2">
+              {L('Zapisov ta mesec', 'Entries this month')}: <span className="tabular font-semibold text-fg">{monthly.length}</span>
             </p>
-            {selectedDetail.threeBlessings.map((b, i) => (
-              <p key={i} className="text-xs text-[var(--text-muted)]">
-                • {b}
-              </p>
-            ))}
-            {selectedDetail.dailyPrayer && (
-              <p className="font-sacred italic text-base text-[var(--accent-olive)]">
-                &ldquo;{selectedDetail.dailyPrayer}&rdquo;
-              </p>
-            )}
-            {selectedDetail.photoUri && <VaultPhotoPreview uri={selectedDetail.photoUri} />}
-          </div>
-        </div>
-      )}
-    </LBODIShell>
+            {monthlyByCat.length ? (
+              <div className="mt-3 flex flex-wrap gap-1.5">
+                {monthlyByCat.map(([c, n]) => (
+                  <Badge key={c}>
+                    {catLabel(c)} · {n}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+          </Card>
+          {monthly.length ? (
+            <ul className="space-y-3">
+              {monthly.map(renderEntry)}
+            </ul>
+          ) : (
+            <Card>
+              <EmptyState compact icon="calendar" title={L('Ta mesec še ni zapisov', 'No entries this month yet')} />
+            </Card>
+          )}
+        </>
+      ) : null}
+    </AppShell>
   );
 }

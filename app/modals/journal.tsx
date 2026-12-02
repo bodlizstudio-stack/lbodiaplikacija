@@ -1,234 +1,251 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../src/store/AppContext';
-import { LBODIShell } from '../../src/components/LBODIShell';
+import { AppShell } from '../../src/components/AppShell';
 import { JournalEntryType } from '../../src/types';
+import { Badge, Button, Card, CardHeader, ChipGroup, EmptyState, Icon, Input, Segmented, Textarea, useLang, useToast } from '../../src/ui';
 
 const ENTRY_TYPES: { id: JournalEntryType; sl: string; en: string }[] = [
-  { id: 'daily_reflection', sl: 'Dnevna refleksija', en: 'Daily Reflection' },
+  { id: 'daily_reflection', sl: 'Dnevna refleksija', en: 'Daily reflection' },
   { id: 'gratitude', sl: 'Hvaležnost', en: 'Gratitude' },
   { id: 'prayer', sl: 'Molitev', en: 'Prayer' },
-  { id: 'personal_thoughts', sl: 'Osebne misli', en: 'Personal Thoughts' },
+  { id: 'personal_thoughts', sl: 'Osebne misli', en: 'Personal thoughts' },
   { id: 'milestone', sl: 'Mejnik', en: 'Milestone' },
-  { id: 'lessons_learned', sl: 'Nauki in lekcije', en: 'Lessons Learned' },
+  { id: 'lessons_learned', sl: 'Nauki', en: 'Lessons learned' },
 ];
 
+const SCALE = ['1', '2', '3', '4', '5'] as const;
+
 export default function DailyJournalModalScreen() {
-  const { state, todayDateStr, tr, saveDailyJournal } = useApp();
-  const lang = state.settings.language;
+  const { state, todayDateStr, saveDailyJournal } = useApp();
+  const { L } = useLang();
+  const toast = useToast();
 
   const [selectedDate, setSelectedDate] = useState(todayDateStr);
   const [searchQuery, setSearchQuery] = useState('');
-  const [showArchived, setShowArchived] = useState(false);
-
+  const [view, setView] = useState<'active' | 'archived'>('active');
   const existing = state.dailyJournals[selectedDate];
 
-  const [entryType, setEntryType] = useState<JournalEntryType>(
-    existing?.entryType || 'daily_reflection'
-  );
-  const [wentWell, setWentWell] = useState('');
-  const [wentWrong, setWentWrong] = useState('');
-  const [doBetterTomorrow, setDoBetterTomorrow] = useState('');
-  const [feelings, setFeelings] = useState('');
-  const [gratitude, setGratitude] = useState('');
-  const [prayerText, setPrayerText] = useState('');
-  const [moodRating, setMoodRating] = useState(4);
-  const [energyRating, setEnergyRating] = useState(4);
-  const [savedNotice, setSavedNotice] = useState(false);
+  const blank = () => ({
+    entryType: (existing?.entryType || 'daily_reflection') as JournalEntryType,
+    wentWell: existing?.wentWell ?? '',
+    wentWrong: existing?.wentWrong ?? '',
+    doBetterTomorrow: existing?.doBetterTomorrow ?? '',
+    feelings: existing?.feelings ?? '',
+    gratitude: existing?.gratitude ?? '',
+    prayerText: existing?.prayerText ?? '',
+    moodRating: existing?.moodRating ?? 4,
+    energyRating: existing?.energyRating ?? 4,
+  });
+  const [form, setForm] = useState(blank);
+  const [saving, setSaving] = useState(false);
 
+  // Reload the form only when the selected day changes (not after every save).
   useEffect(() => {
-    setEntryType(existing?.entryType || 'daily_reflection');
-    setWentWell(existing?.wentWell ?? '');
-    setWentWrong(existing?.wentWrong ?? '');
-    setDoBetterTomorrow(existing?.doBetterTomorrow ?? '');
-    setFeelings(existing?.feelings ?? '');
-    setGratitude(existing?.gratitude ?? '');
-    setPrayerText(existing?.prayerText ?? '');
-    setMoodRating(existing?.moodRating ?? 4);
-    setEnergyRating(existing?.energyRating ?? 4);
-  }, [existing, selectedDate]);
+    setForm(blank());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDate]);
 
-  const handleSave = async () => {
+  const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
+  const original = blank();
+  const dirty = (Object.keys(form) as (keyof typeof form)[]).some((k) => form[k] !== original[k]);
+  const hasText = [form.wentWell, form.wentWrong, form.doBetterTomorrow, form.feelings, form.gratitude, form.prayerText].some((x) => x.trim());
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!hasText) {
+      toast.error(L('Zapis je prazen. Izpolni vsaj eno polje.', 'The entry is empty. Fill in at least one field.'));
+      return;
+    }
+    setSaving(true);
     await saveDailyJournal({
       date: selectedDate,
-      entryType,
-      wentWell: wentWell.trim(),
-      wentWrong: wentWrong.trim(),
-      doBetterTomorrow: doBetterTomorrow.trim(),
-      feelings: feelings.trim(),
-      gratitude: gratitude.trim(),
-      prayerText: prayerText.trim() || undefined,
-      archived: false,
-      moodRating,
-      energyRating,
+      entryType: form.entryType,
+      wentWell: form.wentWell.trim(),
+      wentWrong: form.wentWrong.trim(),
+      doBetterTomorrow: form.doBetterTomorrow.trim(),
+      feelings: form.feelings.trim(),
+      gratitude: form.gratitude.trim(),
+      prayerText: form.prayerText.trim() || undefined,
+      archived: existing?.archived ?? false,
+      moodRating: form.moodRating,
+      energyRating: form.energyRating,
     });
-    setSavedNotice(true);
-    setTimeout(() => setSavedNotice(false), 2000);
+    setSaving(false);
+    toast.success(L('Zapis je shranjen.', 'Entry saved.'));
   };
 
-  const handleToggleArchive = async (dateKey: string) => {
+  const toggleArchive = async (dateKey: string) => {
     const entry = state.dailyJournals[dateKey];
     if (!entry) return;
-    await saveDailyJournal({
-      ...entry,
-      archived: !entry.archived,
-    });
+    await saveDailyJournal({ ...entry, archived: !entry.archived });
+    toast.info(entry.archived ? L('Zapis je obnovljen.', 'Entry restored.') : L('Zapis je arhiviran.', 'Entry archived.'));
   };
 
+  const all = Object.values(state.dailyJournals);
+  const archivedCount = all.filter((e) => e.archived).length;
   const pastEntries = useMemo(() => {
-    const all = Object.values(state.dailyJournals)
-      .filter((e) => (showArchived ? Boolean(e.archived) : !e.archived))
-      .sort((a, b) => b.date.localeCompare(a.date));
+    const list = all.filter((e) => (view === 'archived' ? !!e.archived : !e.archived)).sort((a, b) => b.date.localeCompare(a.date));
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return all;
-    return all.filter(
-      (e) =>
-        e.date.includes(q) ||
-        e.wentWell.toLowerCase().includes(q) ||
-        e.wentWrong.toLowerCase().includes(q) ||
-        e.doBetterTomorrow.toLowerCase().includes(q) ||
-        (e.prayerText || '').toLowerCase().includes(q) ||
-        e.gratitude.toLowerCase().includes(q)
+    if (!q) return list;
+    return list.filter((e) =>
+      [e.date, e.wentWell, e.wentWrong, e.doBetterTomorrow, e.prayerText || '', e.gratitude, e.feelings].some((x) => x.toLowerCase().includes(q))
     );
-  }, [state.dailyJournals, searchQuery, showArchived]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [state.dailyJournals, searchQuery, view]);
+
+  const typeLabel = (id?: JournalEntryType) => {
+    const t = ENTRY_TYPES.find((x) => x.id === id);
+    return t ? L(t.sl, t.en) : '';
+  };
+
+  const fields: { key: 'wentWell' | 'wentWrong' | 'doBetterTomorrow' | 'feelings' | 'gratitude' | 'prayerText'; label: string }[] = [
+    { key: 'wentWell', label: L('Kaj je šlo danes dobro?', 'What went well today?') },
+    { key: 'wentWrong', label: L('Kje sem imel težave?', 'What was difficult?') },
+    { key: 'doBetterTomorrow', label: L('Kaj bom jutri naredil bolje?', 'What will I do better tomorrow?') },
+    { key: 'feelings', label: L('Moje misli in občutki', 'My thoughts and feelings') },
+    { key: 'gratitude', label: L('Za kaj sem hvaležen Bogu?', 'What am I grateful to God for?') },
+    { key: 'prayerText', label: L('Molitev', 'Prayer') },
+  ];
 
   return (
-    <LBODIShell showBackButton subtitle={`Osebni in duhovni dnevnik • ${selectedDate}`}>
-      <section className="lbodi-card thermal-top-edge p-4 space-y-3">
-        <div className="flex justify-between items-center gap-2">
-          <h1 className="font-sacred text-2xl font-semibold text-[var(--text-main)]">
-            {lang === 'sl' ? 'Osebni dnevnik' : 'Personal Journal'}
-          </h1>
-          <input
-            type="date"
-            value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
-            className="rounded-lg bg-[var(--bg-lowest)] border border-[var(--border-subtle)] px-2 py-1 text-xs text-[var(--text-main)]"
-          />
-        </div>
-
-        {/* Entry Type Selector */}
-        <div className="flex flex-wrap gap-1.5">
-          {ENTRY_TYPES.map((tItem) => (
-            <button
-              key={tItem.id}
-              onClick={() => setEntryType(tItem.id)}
-              className={`px-2.5 py-1 rounded-lg text-[11px] border ${
-                entryType === tItem.id
-                  ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent font-semibold'
-                  : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-              }`}
-            >
-              {lang === 'sl' ? tItem.sl : tItem.en}
-            </button>
-          ))}
-        </div>
-
-        <div className="grid grid-cols-2 gap-3">
-          <div>
-            <span className="text-[11px] text-[var(--accent-gold)] font-medium block mb-1">
-              {lang === 'sl' ? 'Počutje (1–5)' : 'Mood (1–5)'}
-            </span>
-            <div className="grid grid-cols-5 gap-1">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setMoodRating(n)}
-                  className={`py-1.5 rounded-lg text-xs font-bold border ${
-                    moodRating === n
-                      ? 'bg-[var(--accent-gold)] text-[#0B1220] border-transparent'
-                      : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <span className="text-[11px] text-[var(--accent-olive)] font-medium block mb-1">
-              {lang === 'sl' ? 'Energija (1–5)' : 'Energy (1–5)'}
-            </span>
-            <div className="grid grid-cols-5 gap-1">
-              {[1, 2, 3, 4, 5].map((n) => (
-                <button
-                  key={n}
-                  onClick={() => setEnergyRating(n)}
-                  className={`py-1.5 rounded-lg text-xs font-bold border ${
-                    energyRating === n
-                      ? 'bg-[var(--accent-olive)] text-white border-transparent'
-                      : 'bg-[var(--bg-lowest)] text-[var(--text-muted)] border-[var(--border-subtle)]'
-                  }`}
-                >
-                  {n}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        {[
-          { label: lang === 'sl' ? 'Kaj je šlo danes dobro?' : 'What went well today?', val: wentWell, set: setWentWell },
-          { label: lang === 'sl' ? 'Kje sem imel težave ali izzive?' : 'What was difficult?', val: wentWrong, set: setWentWrong },
-          { label: lang === 'sl' ? 'Kaj želim izboljšati jutri?' : 'What will I improve tomorrow?', val: doBetterTomorrow, set: setDoBetterTomorrow },
-          { label: lang === 'sl' ? 'Moji občutki in misli:' : 'Personal thoughts & feelings:', val: feelings, set: setFeelings },
-          { label: lang === 'sl' ? 'Za kaj sem hvaležen Bogu?' : 'Gratitude to God:', val: gratitude, set: setGratitude },
-          { label: lang === 'sl' ? 'Molitev (opcijsko):' : 'Prayer (optional):', val: prayerText, set: setPrayerText },
-        ].map((item, idx) => (
-          <div key={idx}>
-            <label className="text-[11px] font-medium text-[var(--accent-gold)] block mb-1">
-              {item.label}
-            </label>
-            <textarea
-              value={item.val}
-              onChange={(e) => item.set(e.target.value)}
-              rows={2}
-              className="w-full rounded-xl bg-[var(--bg-lowest)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
+    <AppShell
+      title={L('Dnevnik', 'Journal')}
+      description={L('Osebni in duhovni zapisi. Shranjeni samo na tej napravi.', 'Personal and spiritual notes. Stored only on this device.')}
+      back
+      section={L('Več', 'More')}
+    >
+      <Card>
+        <form onSubmit={save} noValidate className="space-y-5">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <CardHeader
+              title={selectedDate === todayDateStr ? L('Današnji zapis', 'Today’s entry') : L('Zapis za dan', 'Entry for')}
+              description={existing ? L('Urejaš obstoječ zapis.', 'Editing an existing entry.') : L('Nov zapis.', 'New entry.')}
+            />
+            <Input
+              type="date"
+              aria-label={L('Datum', 'Date')}
+              value={selectedDate}
+              max={todayDateStr}
+              onChange={(e) => e.target.value && setSelectedDate(e.target.value)}
+              className="sm:w-44"
             />
           </div>
-        ))}
 
-        <button onClick={handleSave} className="w-full py-3 rounded-xl lbodi-gold-btn text-sm">
-          {savedNotice ? (lang === 'sl' ? 'Zapis shranjen ✓' : 'Saved ✓') : tr('save')}
-        </button>
-      </section>
+          <ChipGroup
+            label={L('Vrsta zapisa', 'Entry type')}
+            value={form.entryType}
+            onChange={(v) => set('entryType', v)}
+            options={ENTRY_TYPES.map((t) => ({ value: t.id, label: L(t.sl, t.en) }))}
+          />
 
-      <section className="space-y-2">
-        <div className="flex gap-2">
+          <div className="grid gap-4 sm:grid-cols-2">
+            <ChipGroup
+              label={L('Počutje (1–5)', 'Mood (1–5)')}
+              value={String(form.moodRating) as (typeof SCALE)[number]}
+              onChange={(v) => set('moodRating', Number(v))}
+              options={SCALE.map((n) => ({ value: n, label: n }))}
+            />
+            <ChipGroup
+              label={L('Energija (1–5)', 'Energy (1–5)')}
+              value={String(form.energyRating) as (typeof SCALE)[number]}
+              onChange={(v) => set('energyRating', Number(v))}
+              options={SCALE.map((n) => ({ value: n, label: n }))}
+            />
+          </div>
+
+          <div className="grid gap-4 md:grid-cols-2">
+            {fields.map((f) => (
+              <Textarea
+                key={f.key}
+                label={f.label}
+                optionalLabel={f.key === 'prayerText' ? L('neobvezno', 'optional') : undefined}
+                rows={3}
+                value={form[f.key]}
+                onChange={(e) => set(f.key, e.target.value)}
+              />
+            ))}
+          </div>
+
+          <div className="flex items-center justify-end gap-3">
+            {dirty ? <span className="text-xs text-fg-3">{L('Neshranjene spremembe', 'Unsaved changes')}</span> : null}
+            <Button type="submit" variant="primary" loading={saving} disabled={!dirty && !!existing}>
+              {L('Shrani zapis', 'Save entry')}
+            </Button>
+          </div>
+        </form>
+      </Card>
+
+      <section aria-labelledby="journal-history" className="space-y-3">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <h2 id="journal-history" className="text-section">
+            {L('Pretekli zapisi', 'Past entries')}
+          </h2>
+          <Segmented
+            label={L('Filter', 'Filter')}
+            value={view}
+            onChange={setView}
+            options={[
+              { value: 'active', label: L('Aktivni', 'Active') },
+              { value: 'archived', label: L('Arhiv', 'Archive'), count: archivedCount || undefined },
+            ]}
+          />
+        </div>
+        <div className="relative">
+          <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" />
           <input
+            type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={tr('searchPlaceholder')}
-            className="flex-1 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-2.5 text-xs text-[var(--text-main)]"
+            placeholder={L('Išči po zapisih', 'Search entries')}
+            aria-label={L('Išči po zapisih', 'Search entries')}
+            className="input pl-9"
           />
-          <button
-            onClick={() => setShowArchived(!showArchived)}
-            className="px-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)]"
-          >
-            {showArchived ? 'Aktivni' : 'Arhiv'}
-          </button>
         </div>
-
-        {pastEntries.map((entry) => (
-          <div key={entry.date} className="lbodi-card p-3.5 space-y-1.5 text-xs">
-            <div className="flex justify-between items-center">
-              <span
-                onClick={() => setSelectedDate(entry.date)}
-                className="font-semibold text-[var(--accent-gold)] cursor-pointer"
-              >
-                {entry.date} • Počutje {entry.moodRating}/5
-              </span>
-              <button
-                onClick={() => handleToggleArchive(entry.date)}
-                className="text-[11px] text-[var(--text-muted)] hover:text-[var(--accent-gold)]"
-              >
-                {entry.archived ? 'Obnovi' : 'Arhiviraj'}
-              </button>
-            </div>
-            <p className="text-[var(--text-main)]">{entry.wentWell || entry.feelings || entry.gratitude}</p>
-          </div>
-        ))}
+        <Card padded={false}>
+          {pastEntries.length === 0 ? (
+            <EmptyState
+              icon="notebook-pen"
+              title={searchQuery ? L('Ni zadetkov', 'No matches') : view === 'archived' ? L('Arhiv je prazen', 'Archive is empty') : L('Še ni zapisov', 'No entries yet')}
+              description={!searchQuery && view === 'active' ? L('Prvi zapis ustvariš zgoraj.', 'Create your first entry above.') : undefined}
+            />
+          ) : (
+            <ul className="divide-y divide-line">
+              {pastEntries.map((entry) => (
+                <li key={entry.date} className="flex items-start gap-3 px-4 py-3 sm:px-5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedDate(entry.date);
+                      if (typeof window !== 'undefined') window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className="min-w-0 flex-1 text-left"
+                  >
+                    <span className="flex flex-wrap items-center gap-2">
+                      <span className="tabular text-sm font-medium text-fg">{entry.date}</span>
+                      {entry.entryType ? <Badge>{typeLabel(entry.entryType)}</Badge> : null}
+                      <span className="text-xs text-fg-3">
+                        {L('Počutje', 'Mood')} {entry.moodRating}/5
+                      </span>
+                    </span>
+                    <span className="mt-0.5 line-clamp-2 block text-sm text-fg-2">
+                      {entry.wentWell || entry.feelings || entry.gratitude || entry.prayerText}
+                    </span>
+                  </button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconOnly
+                    icon={entry.archived ? 'rotate-ccw' : 'archive'}
+                    aria-label={entry.archived ? L('Obnovi zapis', 'Restore entry') : L('Arhiviraj zapis', 'Archive entry')}
+                    title={entry.archived ? L('Obnovi', 'Restore') : L('Arhiviraj', 'Archive')}
+                    onClick={() => toggleArchive(entry.date)}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
       </section>
-    </LBODIShell>
+    </AppShell>
   );
 }

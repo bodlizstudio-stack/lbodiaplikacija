@@ -1,392 +1,269 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../src/store/AppContext';
-import { PerformanceHQShell } from '../../src/components/PerformanceHQShell';
+import { AppShell } from '../../src/components/AppShell';
 import { ManifestationSessionType } from '../../src/types';
+import { Badge, Button, Card, CardHeader, EmptyState, Icon, Input, Segmented, Textarea, cx, useConfirm, useLang, useToast } from '../../src/ui';
 
-const PRESENT_TENSE_TEMPLATES = [
-  'I am grateful for my healthy body.',
-  'I am financially independent.',
-  'I am disciplined and consistent.',
-  'I have achieved the physique I wanted.',
-  'I am becoming a better version of myself every day.',
+const TEMPLATES: [string, string][] = [
+  ['Hvaležen sem za svoje zdravo telo.', 'I am grateful for my healthy body.'],
+  ['Sem finančno neodvisen.', 'I am financially independent.'],
+  ['Sem discipliniran in dosleden.', 'I am disciplined and consistent.'],
+  ['Dosegel sem telo, ki sem si ga želel.', 'I have achieved the physique I wanted.'],
+  ['Vsak dan postajam boljša različica sebe.', 'I am becoming a better version of myself every day.'],
 ];
 
+type Tab = 'write' | 'affirmations' | 'history';
+
 export default function ManifestationModalScreen() {
-  const {
-    state,
-    todayDateStr,
-    tr,
-    saveManifestationEntry,
-    toggleManifestationFavorite,
-    deleteManifestationEntry,
-    addAffirmation,
-    deleteAffirmation,
-  } = useApp();
+  const { state, todayDateStr, saveManifestationEntry, toggleManifestationFavorite, deleteManifestationEntry, addAffirmation, deleteAffirmation } = useApp();
+  const { L } = useLang();
+  const toast = useToast();
+  const confirm = useConfirm();
 
-  const [activeTab, setActiveTab] = useState<'write' | 'affirmations' | 'history'>('write');
-  const [selectedSession, setSelectedSession] =
-    useState<ManifestationSessionType>('morning');
-  const [selectedDate] = useState(todayDateStr);
-
-  const existingEntry = useMemo(
-    () =>
-      state.manifestations.find(
-        (m) => m.date === selectedDate && m.session === selectedSession
-      ),
-    [state.manifestations, selectedDate, selectedSession]
+  const [tab, setTab] = useState<Tab>('write');
+  const [session, setSession] = useState<ManifestationSessionType>(() => {
+    const h = new Date().getHours();
+    return h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
+  });
+  const existing = useMemo(
+    () => state.manifestations.find((m) => m.date === todayDateStr && m.session === session),
+    [state.manifestations, todayDateStr, session]
   );
-
-  const [gratefulFor, setGratefulFor] = useState('');
-  const [alreadyHave, setAlreadyHave] = useState('');
-  const [becoming, setBecoming] = useState('');
-  const [presentTenseStatement, setPresentTenseStatement] = useState('');
-  const [savedBanner, setSavedBanner] = useState(false);
-
+  const [form, setForm] = useState({ gratefulFor: '', alreadyHave: '', becoming: '', presentTenseStatement: '' });
+  const [saving, setSaving] = useState(false);
   const [newAffirmation, setNewAffirmation] = useState('');
-  const [searchQuery, setSearchQuery] = useState('');
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [onlyFav, setOnlyFav] = useState(false);
 
   useEffect(() => {
-    setGratefulFor(existingEntry?.gratefulFor || '');
-    setAlreadyHave(existingEntry?.alreadyHave || '');
-    setBecoming(existingEntry?.becoming || '');
-    setPresentTenseStatement(existingEntry?.presentTenseStatement || '');
-  }, [existingEntry, selectedDate, selectedSession]);
+    setForm({
+      gratefulFor: existing?.gratefulFor || '',
+      alreadyHave: existing?.alreadyHave || '',
+      becoming: existing?.becoming || '',
+      presentTenseStatement: existing?.presentTenseStatement || '',
+    });
+    // Reload only when switching session/day, not after each save.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session, todayDateStr]);
 
-  const todayCount = useMemo(
-    () => state.manifestations.filter((m) => m.date === todayDateStr).length,
-    [state.manifestations, todayDateStr]
-  );
+  const todayCount = state.manifestations.filter((m) => m.date === todayDateStr).length;
+  const sessions = [
+    { id: 'morning' as const, label: L('Jutro', 'Morning'), time: state.settings.manifestationMorningTime, icon: 'sunrise' as const },
+    { id: 'afternoon' as const, label: L('Opoldne', 'Midday'), time: state.settings.manifestationAfternoonTime, icon: 'sun' as const },
+    { id: 'evening' as const, label: L('Večer', 'Evening'), time: state.settings.manifestationEveningTime, icon: 'moon-star' as const },
+  ];
+  const sessionLabel = (s: string) => sessions.find((x) => x.id === s)?.label || s;
 
-  const filteredHistory = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return state.manifestations;
+  const history = useMemo(() => {
+    const q = query.trim().toLowerCase();
     return state.manifestations.filter(
       (m) =>
-        m.gratefulFor.toLowerCase().includes(q) ||
-        m.alreadyHave.toLowerCase().includes(q) ||
-        m.becoming.toLowerCase().includes(q) ||
-        m.presentTenseStatement.toLowerCase().includes(q) ||
-        m.date.includes(q)
+        (!onlyFav || m.isFavorite) &&
+        (!q || [m.gratefulFor, m.alreadyHave, m.becoming, m.presentTenseStatement, m.date].some((x) => (x || '').toLowerCase().includes(q)))
     );
-  }, [state.manifestations, searchQuery]);
+  }, [state.manifestations, query, onlyFav]);
 
-  const handleSave = async () => {
-    await saveManifestationEntry(selectedDate, selectedSession, {
-      gratefulFor,
-      alreadyHave,
-      becoming,
-      presentTenseStatement,
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!Object.values(form).some((v) => v.trim())) {
+      toast.error(L('Izpolni vsaj eno polje.', 'Fill in at least one field.'));
+      return;
+    }
+    setSaving(true);
+    await saveManifestationEntry(todayDateStr, session, {
+      gratefulFor: form.gratefulFor.trim(),
+      alreadyHave: form.alreadyHave.trim(),
+      becoming: form.becoming.trim(),
+      presentTenseStatement: form.presentTenseStatement.trim(),
     });
-    setSavedBanner(true);
-    setTimeout(() => setSavedBanner(false), 2000);
+    setSaving(false);
+    toast.success(L('Zapis je shranjen.', 'Entry saved.'));
   };
 
   return (
-    <PerformanceHQShell
-      showBackButton
-      subtitle={`Manifestation: ${todayCount}/3 completed today`}
+    <AppShell
+      title={L('Manifestacija', 'Manifestation')}
+      description={L('Hvaležnost in jasna podoba človeka, ki ga postajaš.', 'Gratitude and a clear picture of who you are becoming.')}
+      back
+      section={L('Več', 'More')}
+      actions={<Badge tone={todayCount >= 3 ? 'success' : 'neutral'}>{L(`Danes ${todayCount}/3`, `Today ${todayCount}/3`)}</Badge>}
     >
-      {/* Header & Tabs */}
-      <section className="rounded-xl bg-gradient-to-br from-surface-container-high via-surface-container to-surface-container-low p-space-md machined-border thermal-top-edge">
-        <div className="flex justify-between items-center mb-2">
-          <div className="flex items-center gap-2">
-            <span
-              className="material-symbols-outlined text-secondary"
-              style={{ fontVariationSettings: "'FILL' 1" }}
-            >
-              auto_awesome
-            </span>
-            <h2 className="text-headline-sm font-headline-sm text-white">
-              Manifestation &amp; Gratitude
-            </h2>
-          </div>
-          <span className="text-label-sm font-label-sm text-secondary bg-secondary-container bg-opacity-20 px-2 py-0.5 rounded">
-            {todayCount}/3 Complete
-          </span>
-        </div>
+      <Segmented
+        label={L('Pogled', 'View')}
+        value={tab}
+        onChange={setTab}
+        options={[
+          { value: 'write', label: L('Zapis', 'Write') },
+          { value: 'affirmations', label: L('Afirmacije', 'Affirmations'), count: state.affirmations.length },
+          { value: 'history', label: L('Arhiv', 'Archive'), count: state.manifestations.length },
+        ]}
+      />
 
-        <div className="grid grid-cols-3 gap-1.5 mt-2">
-          {[
-            { id: 'write', label: 'Daily Journal' },
-            { id: 'affirmations', label: 'Affirmations' },
-            { id: 'history', label: 'Archive' },
-          ].map((tItem) => (
-            <button
-              key={tItem.id}
-              onClick={() => setActiveTab(tItem.id as any)}
-              className={`py-2 rounded-lg text-label-sm font-label-sm machined-border ${
-                activeTab === tItem.id
-                  ? 'bg-primary-container text-on-primary font-bold'
-                  : 'bg-surface-container-lowest text-on-surface-variant'
-              }`}
-            >
-              {tItem.label}
-            </button>
-          ))}
-        </div>
-      </section>
-
-      {activeTab === 'write' && (
+      {tab === 'write' ? (
         <>
-          {/* 3 Sessions Selector */}
-          <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                {
-                  id: 'morning',
-                  label: 'Morning',
-                  time: state.settings.manifestationMorningTime,
-                },
-                {
-                  id: 'afternoon',
-                  label: 'Midday',
-                  time: state.settings.manifestationAfternoonTime,
-                },
-                {
-                  id: 'evening',
-                  label: 'Evening',
-                  time: state.settings.manifestationEveningTime,
-                },
-              ] as const
-            ).map((s) => {
-              const isDone = state.manifestations.some(
-                (m) => m.date === selectedDate && m.session === s.id
-              );
-              const active = selectedSession === s.id;
+          <div role="radiogroup" aria-label={L('Del dneva', 'Session')} className="grid grid-cols-3 gap-2">
+            {sessions.map((s) => {
+              const done = state.manifestations.some((m) => m.date === todayDateStr && m.session === s.id);
+              const active = session === s.id;
               return (
                 <button
                   key={s.id}
-                  onClick={() => setSelectedSession(s.id)}
-                  className={`bg-surface-container p-2.5 rounded-lg text-center border-t-2 machined-border ${
-                    active
-                      ? 'border-primary-container thermal-glow-sm'
-                      : isDone
-                      ? 'border-emerald-500'
-                      : 'border-outline-variant'
-                  }`}
+                  type="button"
+                  role="radio"
+                  aria-checked={active}
+                  onClick={() => setSession(s.id)}
+                  className={cx(
+                    'card flex flex-col items-center gap-1 px-2 py-3 text-center transition-colors duration-fast',
+                    active ? 'border-accent ring-1 ring-accent' : 'hover:border-line-strong'
+                  )}
                 >
-                  <span
-                    className={`material-symbols-outlined text-base ${
-                      isDone ? 'text-primary' : 'text-tertiary'
-                    }`}
-                  >
-                    {isDone ? 'check_circle' : 'schedule'}
-                  </span>
-                  <p className="text-label-sm font-label-sm text-white mt-1">
-                    {s.label}
-                  </p>
-                  <span className="text-label-sm font-label-sm text-on-surface-variant">
-                    {s.time}
-                  </span>
+                  <Icon name={done ? 'circle-check' : s.icon} size={18} className={done ? 'text-success' : active ? 'text-accent-text' : 'text-fg-3'} />
+                  <span className="text-sm font-medium text-fg">{s.label}</span>
+                  <span className="tabular text-xs text-fg-3">{s.time}</span>
                 </button>
               );
             })}
           </div>
 
-          <section className="rounded-xl bg-surface-container p-space-md machined-border space-y-3">
-            <div>
-              <label className="text-label-sm font-label-sm text-primary uppercase block mb-1">
-                {tr('gratefulForLabel')}
-              </label>
-              <textarea
-                value={gratefulFor}
-                onChange={(e) => setGratefulFor(e.target.value)}
+          <Card>
+            <form onSubmit={save} noValidate className="space-y-4">
+              <CardHeader title={`${sessionLabel(session)} · ${todayDateStr}`} description={existing ? L('Urejaš obstoječ zapis.', 'Editing an existing entry.') : undefined} />
+              <Textarea label={L('Za kaj sem hvaležen?', 'What am I grateful for?')} rows={2} value={form.gratefulFor} onChange={(e) => setForm({ ...form, gratefulFor: e.target.value })} />
+              <Textarea label={L('Kaj že imam?', 'What do I already have?')} rows={2} value={form.alreadyHave} onChange={(e) => setForm({ ...form, alreadyHave: e.target.value })} />
+              <Textarea label={L('Kdo postajam?', 'Who am I becoming?')} rows={2} value={form.becoming} onChange={(e) => setForm({ ...form, becoming: e.target.value })} />
+              <Textarea
+                label={L('Izjava v sedanjiku', 'Present-tense statement')}
                 rows={2}
-                placeholder="I am grateful for my healthy body..."
-                className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant text-white p-2.5 text-body-sm"
+                value={form.presentTenseStatement}
+                onChange={(e) => setForm({ ...form, presentTenseStatement: e.target.value })}
               />
-            </div>
-
-            <div>
-              <label className="text-label-sm font-label-sm text-primary uppercase block mb-1">
-                {tr('alreadyHaveLabel')}
-              </label>
-              <textarea
-                value={alreadyHave}
-                onChange={(e) => setAlreadyHave(e.target.value)}
-                rows={2}
-                placeholder="Strength, focus, discipline..."
-                className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant text-white p-2.5 text-body-sm"
-              />
-            </div>
-
-            <div>
-              <label className="text-label-sm font-label-sm text-primary uppercase block mb-1">
-                {tr('becomingLabel')}
-              </label>
-              <textarea
-                value={becoming}
-                onChange={(e) => setBecoming(e.target.value)}
-                rows={2}
-                placeholder="I am becoming a better version of myself every day..."
-                className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant text-white p-2.5 text-body-sm"
-              />
-            </div>
-
-            <div>
-              <label className="text-label-sm font-label-sm text-secondary uppercase block mb-1">
-                {tr('presentTenseLabel')}
-              </label>
-              <textarea
-                value={presentTenseStatement}
-                onChange={(e) => setPresentTenseStatement(e.target.value)}
-                rows={2}
-                placeholder="I have achieved the physique I wanted..."
-                className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant text-white p-2.5 text-body-sm"
-              />
-            </div>
-
-            {/* Templates */}
-            <div className="space-y-1.5">
-              <span className="text-label-sm font-label-sm text-tertiary uppercase block">
-                Present-Tense Templates:
-              </span>
-              <div className="flex flex-wrap gap-1.5">
-                {PRESENT_TENSE_TEMPLATES.map((tpl, i) => (
-                  <button
-                    key={i}
-                    onClick={() =>
-                      setPresentTenseStatement((prev) =>
-                        prev ? `${prev} ${tpl}` : tpl
-                      )
-                    }
-                    className="px-2.5 py-1 rounded bg-surface-container-low text-on-surface-variant hover:text-primary text-label-sm machined-border text-left"
-                  >
-                    + {tpl}
-                  </button>
-                ))}
+              <div>
+                <span className="field-hint mb-1.5 block">{L('Predloge – klik doda besedilo:', 'Templates – click to add:')}</span>
+                <div className="flex flex-wrap gap-1.5">
+                  {TEMPLATES.map(([sl, en]) => {
+                    const t = L(sl, en);
+                    return (
+                      <button
+                        key={sl}
+                        type="button"
+                        className="chip text-left"
+                        onClick={() => setForm((f) => ({ ...f, presentTenseStatement: f.presentTenseStatement ? `${f.presentTenseStatement} ${t}` : t }))}
+                      >
+                        <Icon name="plus" size={13} />
+                        {t}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
-
-            <button
-              onClick={handleSave}
-              className="w-full py-2.5 rounded-lg bg-gradient-to-r from-primary-container to-inverse-primary text-on-primary font-bold text-label-lg machined-border"
-            >
-              {savedBanner ? 'SAVED TO VAULT ✓' : 'SAVE MANIFESTATION SESSION'}
-            </button>
-          </section>
+              <div className="flex justify-end">
+                <Button type="submit" variant="primary" loading={saving}>
+                  {existing ? L('Posodobi', 'Update') : L('Shrani', 'Save')}
+                </Button>
+              </div>
+            </form>
+          </Card>
         </>
-      )}
+      ) : null}
 
-      {activeTab === 'affirmations' && (
-        <section className="rounded-xl bg-surface-container p-space-md machined-border space-y-3">
+      {tab === 'affirmations' ? (
+        <Card>
+          <form
+            className="flex items-start gap-2"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              if (!newAffirmation.trim()) return;
+              await addAffirmation(newAffirmation.trim());
+              setNewAffirmation('');
+            }}
+          >
+            <Input className="flex-1" aria-label={L('Nova afirmacija', 'New affirmation')} placeholder={L('Nova afirmacija v sedanjiku', 'New present-tense affirmation')} value={newAffirmation} onChange={(e) => setNewAffirmation(e.target.value)} />
+            <Button type="submit" variant="primary" icon="plus" disabled={!newAffirmation.trim()}>
+              {L('Dodaj', 'Add')}
+            </Button>
+          </form>
+          {state.affirmations.length === 0 ? (
+            <EmptyState compact icon="sparkles" title={L('Še ni afirmacij', 'No affirmations yet')} />
+          ) : (
+            <ul className="mt-4 divide-y divide-line">
+              {state.affirmations.map((a) => (
+                <li key={a.id} className="flex items-center justify-between gap-3 py-2.5">
+                  <span className="text-sm text-fg">{a.text}</span>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    iconOnly
+                    icon="trash-2"
+                    aria-label={L('Izbriši afirmacijo', 'Delete affirmation')}
+                    onClick={async () => {
+                      if (await confirm({ title: L('Izbrišem afirmacijo?', 'Delete affirmation?'), confirmLabel: L('Izbriši', 'Delete'), tone: 'danger' })) deleteAffirmation(a.id);
+                    }}
+                  />
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      ) : null}
+
+      {tab === 'history' ? (
+        <>
           <div className="flex gap-2">
-            <input
-              value={newAffirmation}
-              onChange={(e) => setNewAffirmation(e.target.value)}
-              placeholder="Write a new present-tense affirmation..."
-              className="flex-1 rounded-lg bg-surface-container-lowest border border-outline-variant text-white p-2.5 text-body-sm"
-            />
-            <button
-              onClick={async () => {
-                if (!newAffirmation.trim()) return;
-                await addAffirmation(newAffirmation.trim());
-                setNewAffirmation('');
-              }}
-              className="px-4 rounded-lg bg-primary-container text-on-primary font-bold text-label-sm machined-border"
-            >
-              Add
+            <div className="relative flex-1">
+              <Icon name="search" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-fg-3" />
+              <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={L('Išči', 'Search')} aria-label={L('Išči po arhivu', 'Search archive')} className="input pl-9" />
+            </div>
+            <button type="button" aria-pressed={onlyFav} className="chip h-10" onClick={() => setOnlyFav((v) => !v)}>
+              <Icon name="star" size={14} filled={onlyFav} />
+              {L('Priljubljeni', 'Favorites')}
             </button>
           </div>
-
-          <div className="space-y-2">
-            {state.affirmations.map((aff) => (
-              <div
-                key={aff.id}
-                className="p-3 rounded-lg bg-surface-container-low machined-border flex items-center justify-between gap-2"
-              >
-                <span className="text-body-sm text-white font-medium">
-                  {aff.text}
-                </span>
-                <button
-                  onClick={() => deleteAffirmation(aff.id)}
-                  className="text-tertiary hover:text-error"
-                >
-                  <span className="material-symbols-outlined text-base">
-                    delete
-                  </span>
-                </button>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
-
-      {activeTab === 'history' && (
-        <section className="space-y-2.5">
-          <input
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder={tr('searchPlaceholder')}
-            className="w-full rounded-lg bg-surface-container border border-outline-variant text-white p-2.5 text-body-sm"
-          />
-          {filteredHistory.map((entry) => (
-            <div
-              key={entry.id}
-              className="rounded-xl bg-surface-container p-space-md machined-border space-y-1.5"
-            >
-              <div className="flex justify-between items-center">
-                <span className="text-label-sm font-label-sm text-primary uppercase">
-                  {entry.date} • {entry.session}
-                </span>
-                <div className="flex gap-2">
-                  <button onClick={() => toggleManifestationFavorite(entry.id)}>
-                    <span
-                      className="material-symbols-outlined text-secondary text-base"
-                      style={
-                        entry.isFavorite
-                          ? { fontVariationSettings: "'FILL' 1" }
-                          : undefined
-                      }
-                    >
-                      star
-                    </span>
-                  </button>
-                  <button onClick={() => setConfirmDeleteId(entry.id)}>
-                    <span className="material-symbols-outlined text-error text-base">
-                      delete
-                    </span>
-                  </button>
-                </div>
-              </div>
-              {entry.gratefulFor && (
-                <p className="text-body-sm text-on-surface">{entry.gratefulFor}</p>
-              )}
-              {entry.presentTenseStatement && (
-                <p className="text-body-sm text-primary italic">
-                  &ldquo;{entry.presentTenseStatement}&rdquo;
-                </p>
-              )}
-
-              {confirmDeleteId === entry.id && (
-                <div className="pt-2 border-t border-surface-variant flex justify-between items-center">
-                  <span className="text-label-sm text-error">
-                    Confirm deleting entry?
-                  </span>
-                  <div className="flex gap-2">
-                    <button
-                      onClick={async () => {
-                        await deleteManifestationEntry(entry.id);
-                        setConfirmDeleteId(null);
-                      }}
-                      className="px-2.5 py-1 rounded bg-error-container text-on-error-container text-label-sm font-bold"
-                    >
-                      Delete
-                    </button>
-                    <button
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="px-2.5 py-1 rounded bg-surface-variant text-tertiary text-label-sm"
-                    >
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          ))}
-        </section>
-      )}
-    </PerformanceHQShell>
+          <Card padded={false}>
+            {history.length === 0 ? (
+              <EmptyState compact icon="sparkles" title={L('Ni zapisov', 'No entries')} />
+            ) : (
+              <ul className="divide-y divide-line">
+                {history.map((m) => (
+                  <li key={m.id} className="flex items-start gap-3 px-4 py-3 sm:px-5">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-2">
+                        <span className="tabular text-sm font-medium text-fg">{m.date}</span>
+                        <Badge>{sessionLabel(m.session)}</Badge>
+                      </div>
+                      {m.gratefulFor ? <p className="mt-1 text-sm text-fg-2">{m.gratefulFor}</p> : null}
+                      {m.presentTenseStatement ? <p className="scripture mt-1 text-sm text-fg">{m.presentTenseStatement}</p> : null}
+                    </div>
+                    <div className="flex shrink-0">
+                      <button
+                        type="button"
+                        aria-pressed={!!m.isFavorite}
+                        aria-label={m.isFavorite ? L('Odstrani iz priljubljenih', 'Remove from favorites') : L('Dodaj med priljubljene', 'Add to favorites')}
+                        onClick={() => toggleManifestationFavorite(m.id)}
+                        className={cx('btn btn-sm btn-ghost btn-icon', m.isFavorite && 'text-accent-text')}
+                      >
+                        <Icon name="star" size={15} filled={!!m.isFavorite} />
+                      </button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        iconOnly
+                        icon="trash-2"
+                        aria-label={L('Izbriši zapis', 'Delete entry')}
+                        onClick={async () => {
+                          if (await confirm({ title: L('Izbrišem zapis?', 'Delete entry?'), confirmLabel: L('Izbriši', 'Delete'), tone: 'danger' })) {
+                            await deleteManifestationEntry(m.id);
+                            toast.info(L('Zapis je izbrisan.', 'Entry deleted.'));
+                          }
+                        }}
+                      />
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Card>
+        </>
+      ) : null}
+    </AppShell>
   );
 }

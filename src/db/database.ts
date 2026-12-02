@@ -234,18 +234,7 @@ function createInitialState(): CompleteAppState {
       },
     ],
     affirmations,
-    physiqueEntries: [
-      {
-        id: 'phys_initial_1',
-        date: todayStr,
-        weightKg: 83.4,
-        waistCm: 79.5,
-        bodyFatPct: 12.5,
-        frontPhotoUri: '/logo.jpg',
-        notes: 'Monday Check-in verified 07:45 AM — solid strength progression.',
-        createdAt: `${todayStr}T07:45:00.000Z`,
-      },
-    ],
+    physiqueEntries: [],
     favoriteVerseIds: ['verse-phil-4-13', 'verse-josh-1-9', 'verse-2tim-1-7'],
     weeklyReviews: [],
     whyIStarted: { ...DEFAULT_WHY_I_STARTED, updatedAt: nowIso },
@@ -506,9 +495,22 @@ function migrateStateIfNeeded(state: CompleteAppState): CompleteAppState {
 
   const todayStr = getLjubljanaDateString();
 
+  // Remove the old built-in demo check-in (placeholder logo photo) and any placeholder photo URIs.
+  const DEMO_NOTE = 'Monday Check-in verified 07:45 AM — solid strength progression.';
+  const cleanedPhysique = (state.physiqueEntries || [])
+    .filter((p) => !(p.id === 'phys_initial_1' && p.notes === DEMO_NOTE))
+    .map((p) => {
+      const next = { ...p };
+      (['frontPhotoUri', 'sidePhotoUri', 'backPhotoUri', 'customPhotoUri'] as const).forEach((k) => {
+        if (next[k] === '/logo.jpg') delete next[k];
+      });
+      return next;
+    });
+
   return {
     ...base,
     ...state,
+    physiqueEntries: cleanedPhysique,
     nofapState: migratedNofapState,
     habits: migratedHabits.length > 0 ? migratedHabits : base.habits,
     settings: {

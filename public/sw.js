@@ -1,4 +1,4 @@
-const CACHE_NAME = 'lbodi-shell-v2';
+const CACHE_NAME = 'lbodi-shell-v4';
 const SHELL_ASSETS = ['/', '/manifest.json', '/logo.jpg', '/favicon.ico'];
 
 self.addEventListener('install', (event) => {
@@ -84,8 +84,11 @@ self.addEventListener('notificationclick', (event) => {
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
       for (const client of clients) {
         if ('focus' in client) {
-          client.focus();
-          return;
+          // Open the reminder's screen in the running app.
+          if ('navigate' in client && targetUrl) {
+            return client.navigate(targetUrl).then((c) => (c || client).focus()).catch(() => client.focus());
+          }
+          return client.focus();
         }
       }
       if (self.clients.openWindow) {
