@@ -27,7 +27,7 @@
   "rewrites": [
     {
       "source": "/((?!api/|manifest\\.json|sw\\.js|logo\\.jpg|favicon\\.ico|assets/|_expo/).*)",
-      "destination": "/index.html"
+      "destination": "/"
     }
   ]
 }
